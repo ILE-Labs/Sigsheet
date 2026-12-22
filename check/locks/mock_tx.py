@@ -4,7 +4,8 @@ The form is ckb-debugger v1.1.1's (https://github.com/nervosnetwork/ckb-standalo
 `mock_info.inputs`, each input with the output it spends and that output's data; `mock_info.cell_deps`, every cell dep
 of the transaction and every cell a dep group lists, each once; `mock_info.header_deps`, every header dep as a header
 with its hash; and `tx`, the transaction with exactly its seven fields. Binaries come from `code-cells.json`: fetched
-read-only from mainnet once, checked by their data hash, and kept in `.work/`.
+read-only once, from mainnet or for a testnet-only binary from testnet, checked by their data hash, and kept in
+`.work/`.
 """
 
 import hashlib
@@ -25,19 +26,19 @@ def key(out_point: dict) -> tuple[str, int]:
 
 
 class CodeCells:
-    def __init__(self, path: pathlib.Path, work: pathlib.Path, rpc: str):
+    def __init__(self, path: pathlib.Path, work: pathlib.Path, rpc: dict[str, str]):
         self.cells = {key(c["out_point"]): c for c in json.loads(path.read_bytes())["cells"]}
         self.work = work
         self.rpc = rpc
         self._fetched: dict[str, dict] = {}
 
-    def _transaction(self, tx_hash: str) -> dict:
+    def _transaction(self, chain: str, tx_hash: str) -> dict:
         if tx_hash not in self._fetched:
             body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "get_transaction", "params": [tx_hash]}).encode(
                 "ascii"
             )
             req = urllib.request.Request(
-                self.rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": USER_AGENT}
+                self.rpc[chain], data=body, headers={"Content-Type": "application/json", "User-Agent": USER_AGENT}
             )
             with urllib.request.urlopen(req, timeout=300) as r:
                 out = json.loads(r.read())
@@ -55,7 +56,8 @@ class CodeCells:
                 data = cached.read_bytes()
             else:
                 src = cell["data_from"]
-                data = bytes.fromhex(self._transaction(src["tx_hash"])["outputs_data"][int(src["index"], 16)][2:])
+                tx = self._transaction(src.get("chain", "mainnet"), src["tx_hash"])
+                data = bytes.fromhex(tx["outputs_data"][int(src["index"], 16)][2:])
         if "0x" + ckbhash(data).hex() != cell["data_hash"]:
             raise RuntimeError(f"code cell {cell['out_point']}: the data doesn't hash to {cell['data_hash']}")
         if "data" not in cell:

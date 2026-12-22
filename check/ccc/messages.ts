@@ -7,6 +7,8 @@
 //   expected.json's;
 // - each signature a file keeps is recovered with recoverMessageSecp256k1, and blake160 of the key must be the
 //   signer it is filed under, a member of its group; each signature a reader drops must fail the same way.
+// The quantum-resistant lock's groups are only found again: CCC has no code for that lock, and check/locks runs its
+// deployed binaries.
 // Offline: every input cell goes into CCC's client cache from the file's context, and the client's RPC URL is a
 // closed local port, so any network call would fail.
 //
@@ -73,6 +75,7 @@ const scriptOf = (s: Script) =>
 const blake160 = (hex: string) => ccc.hashCkb(hex).slice(0, 42);
 const read = <T>(file: string): T =>
   JSON.parse(fs.readFileSync(file, "ascii")) as T;
+const SKIPPED = ["carried", "multisig-slh-dsa"];
 const problems: string[] = [];
 let checkedMessages = 0;
 let checkedSignatures = 0;
@@ -113,7 +116,7 @@ async function messages(
   );
   const out = new Map<string, string>();
   for (const g of groups) {
-    if (g.kind === "carried") {
+    if (SKIPPED.includes(g.kind)) {
       continue;
     }
     const lock = lockOf(sheet, g.inputs[0]);
@@ -196,7 +199,7 @@ function checkSignatures(
           problems.push(`${name}: ${key} is under no group but isn't dropped`);
         continue;
       }
-      if (g.kind === "carried") continue;
+      if (SKIPPED.includes(g.kind)) continue;
       let ok = members(sheet, g).includes(signer);
       if (ok) {
         try {
@@ -228,7 +231,11 @@ async function checkVector(dir: string) {
   const sheet = read<Sheet>(main);
   checkGroups(name, sheet, groups);
   const msgs = await messages(sheet, groups);
+  const skipped = groups
+    .filter((g) => SKIPPED.includes(g.kind))
+    .map((g) => g.lock_hash);
   for (const [gh, msg] of Object.entries(expected.messages)) {
+    if (skipped.includes(gh)) continue;
     checkedMessages += 1;
     if (msgs.get(gh) !== msg)
       problems.push(

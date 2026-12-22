@@ -31,11 +31,13 @@ READER_CHECKS = (
     Check("schema.inclusion-proofs", "`inclusion_proofs` maps 32-byte hashes to transaction proofs."),
     Check(
         "schema.multisig-configs",
-        "`multisig_configs` maps 20-byte keys to configs whose R and M are integers from 0 to 255.",
+        "`multisig_configs` maps 20-byte keys to configs of 20-byte key hashes, and 32-byte keys to configs of public "
+        "keys, each after its parameter byte and of that byte's size; their R and M are integers from 0 to 255.",
     ),
     Check(
         "schema.signatures",
-        "`signatures` maps 32-byte lock hashes to non-empty maps of 20-byte signers to 65-byte signatures.",
+        "`signatures` maps 32-byte lock hashes to non-empty maps of signers to signatures: 20 bytes to 65 bytes, or a "
+        "parameter byte and a public key to a signature, both of that byte's sizes.",
     ),
     Check("transaction.outputs-data", "`outputs` and `outputs_data` have the same length."),
     Check("transaction.duplicate-input", "No out point appears twice among the inputs."),
@@ -48,10 +50,13 @@ READER_CHECKS = (
     Check("headers.missing", "Every header dep has its header."),
     Check("headers.unused", "Every header is a header dep."),
     Check("lock.single-key-args", "A single-key lock's args are 20 bytes."),
-    Check("lock.multisig-args", "A multisig lock's args are 20 or 28 bytes."),
+    Check("lock.multisig-args", "A multisig lock's args are 20 or 28 bytes; the quantum-resistant lock's are 32."),
     Check("multisig-configs.values", "Each config has 1 to 255 members, 1 <= M <= N and R <= M."),
     Check("multisig-configs.repeated-key", "No config lists a member twice."),
-    Check("multisig-configs.hash", "Each config's key is blake160 of its multisig script."),
+    Check(
+        "multisig-configs.hash",
+        "Each config's key is blake160 of its multisig script, or the quantum-resistant lock's hash of it.",
+    ),
     Check("multisig-configs.unused", "Each config's key occurs in the lock args of some input."),
     Check("multisig-configs.missing", "Every multisig group has the config its args name."),
     Check("template.missing", "The first input of every group of a kind version 1 signs has a witness."),
@@ -69,9 +74,16 @@ READER_CHECKS = (
 # Reasons a reader drops a signature from an accepted file, checked in this order for each entry.
 DROP_REASONS = (
     Check("drop.no-group", "The entry is filed under a lock hash that is no lock group of the transaction."),
-    Check("drop.not-member", "The filed signer isn't a member of the group; checked before any key recovery."),
+    Check(
+        "drop.not-member",
+        "The filed signer isn't a member of the group; checked before any key recovery or verification.",
+    ),
     Check("drop.invalid", "The 65 bytes aren't a signature a key can be recovered from."),
-    Check("drop.mismatch", "The signature recovers, over the group's message, to a key other than the filed signer."),
+    Check(
+        "drop.mismatch",
+        "The signature recovers, over the group's message, to a key other than the filed signer; or, for the "
+        "quantum-resistant lock, doesn't verify over it with the filed signer's key.",
+    ),
 )
 
 # Merge refuses files that the reader refuses (with that file's check id), and these.
@@ -96,9 +108,10 @@ NODE_CHECKS = (
     ),
     Check(
         "node.network",
-        "For a `data1` lock whose code cell the wallet doesn't know, the inputs are on the wallet's network.",
+        "For a `data1` or `data2` lock whose code cell the wallet doesn't know, the inputs are on the wallet's "
+        "network.",
         True,
-        "The file names no network, and a `data1` code hash is the same on every chain.",
+        "The file names no network, and a `data1` or `data2` code hash is the same on every chain.",
     ),
     Check(
         "node.genesis",

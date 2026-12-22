@@ -6,7 +6,8 @@ order after the multisig script: a lock of exactly 4 + 20N + 65M bytes
 (https://github.com/nervosnetwork/ckb-system-scripts/blob/72eb92fca090700dcb398cd8cad8fbd8bad40355/c/secp256k1_blake160_multisig_all.c#L163-L189).
 In a group of the genesis deployment, a position the genesis binary rejects isn't usable: position 10 when M <= 10,
 and position 18 when M = 1 (measured for N up to 24, design record section 5.5). R <= M, so neither is ever a
-required member. A single-key group is ready with its one signature, which is its 65-byte lock. When groups of carried
+required member. A single-key group is ready with its one signature, which is its 65-byte lock. A group of the
+quantum-resistant lock is ready and takes its members by the same rule; `slh_dsa_lock` writes it. When groups of carried
 kinds are present, finalize is partial: it writes the groups version 1 signs and leaves every other witness as it is.
 """
 
@@ -16,6 +17,7 @@ from ..ckb import scripts
 from ..ckb.molecule import Transaction
 from .messages import first_witness
 from .reader import Accepted, Group
+from .schema import SlhDsaConfig
 from .signatures import Verified
 
 
@@ -47,7 +49,7 @@ def group_status(group: Group, verified: Verified) -> GroupStatus | None:
     if group.kind == scripts.SINGLE_KEY:
         signed = (0,) if group.lock.args in entries else ()
         return GroupStatus(group, signed, signed, signed or None)
-    keys = group.config.public_key_hashes
+    keys = group.config.members
     signed = tuple(sorted(keys.index(k) for k in entries))
     usable = signed
     if group.kind == scripts.MULTISIG_GENESIS:
@@ -57,6 +59,16 @@ def group_status(group: Group, verified: Verified) -> GroupStatus | None:
         return GroupStatus(group, signed, usable, None)
     chosen = tuple(range(r)) + tuple(p for p in usable if p >= r)[: m - r]
     return GroupStatus(group, signed, usable, chosen)
+
+
+def slh_dsa_lock(config: SlhDsaConfig, signatures: dict[int, bytes]) -> bytes:
+    """0x80 || R || M || N, then each member's parameter byte and public key in config order; a member at a position in
+    `signatures` has the lowest bit of its parameter byte set and its signature after its key
+    (https://github.com/nervosnetwork/quantum-resistant-lock-script/blob/a4c988a3ca2165581469b440f99aa4c8835abe35/contracts/c-sphincs-all-in-one-lock/ckb-sphincsplus-root-lock.c#L145-L214)."""
+    out = config.script()[:4]
+    for p, member in enumerate(config.public_keys):
+        out += bytes([member[0] | (p in signatures)]) + member[1:] + signatures.get(p, b"")
+    return out
 
 
 def status(accepted: Accepted, verified: Verified) -> dict[bytes, GroupStatus | None]:
@@ -79,8 +91,12 @@ def finalize(accepted: Accepted, verified: Verified) -> tuple[Transaction, bool]
         if group.kind == scripts.SINGLE_KEY:
             lock = entries[group.lock.args]
         else:
-            keys = group.config.public_key_hashes
-            lock = group.config.script() + b"".join(entries[keys[p]] for p in st.chosen)
+            keys = group.config.members
+            chosen = {p: entries[keys[p]] for p in st.chosen}
+            if group.kind == scripts.MULTISIG_SLH_DSA:
+                lock = slh_dsa_lock(group.config, chosen)
+            else:
+                lock = group.config.script() + b"".join(chosen.values())
         first = group.inputs[0]
         witnesses[first] = first_witness(witnesses[first], lock)
     return Transaction(tx.raw, tuple(witnesses)), partial

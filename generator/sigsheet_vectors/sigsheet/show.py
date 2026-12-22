@@ -15,7 +15,8 @@
 The since rule (https://github.com/nervosnetwork/ckb-system-scripts/blob/72eb92fca090700dcb398cd8cad8fbd8bad40355/c/common.h#L91-L125):
 the genesis and 2024 deployments always check the since, with 0 when the args are 20 bytes; v2 checks it only when
 the args are 28 bytes (the last 8, little-endian). Every group input must then have the same flags byte and a value at
-least the required one, compared as an epoch with a fraction when the flags byte is 0x20.
+least the required one, compared as an epoch with a fraction when the flags byte is 0x20. The quantum-resistant lock
+checks no since.
 """
 
 from ..ckb import addresses, scripts
@@ -91,7 +92,7 @@ def _group_view(group: Group, st, verified: Verified) -> dict:
         view["members"] = [fmt_bytes(group.lock.args)]
     else:
         c = group.config
-        view["members"] = [fmt_bytes(k) for k in c.public_key_hashes]
+        view["members"] = [fmt_bytes(k) for k in c.members]
         view["require_first_n"] = c.require_first_n
         view["threshold"] = c.threshold
     view["signed"] = list(st.signed)

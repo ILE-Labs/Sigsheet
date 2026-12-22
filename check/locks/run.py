@@ -4,9 +4,11 @@ For each vector folder with a `final-tx.json`, each lock group of a kind version
 as `ckb-debugger --tx-file <mock> --script input.<its first input>.lock` and must print `Run result: 0`. The controls
 reproduce the chain's other verdicts from the vectors' own signatures: a signature's high-s twin is accepted (S1);
 the two signatures of S4N, without the required first member, are rejected; and the genesis binary rejects position
-10 when M <= 10 and position 18 when M = 1, while accepting the set finalize picks instead.
+10 when M <= 10 and position 18 when M = 1, while accepting the set finalize picks instead. The quantum-resistant lock
+rejects more than M signatures, a set without the required first member, and signatures over another transaction. It
+accepts one key's signature twice when the config lists that key twice, which is why a reader refuses such a config.
 
-    python check/locks/run.py [--debugger PATH] [--rpc URL] <vector folder>...
+    python check/locks/run.py [--debugger PATH] [--rpc URL] [--testnet-rpc URL] <vector folder>...
 
 Binaries are fetched read-only from mainnet once and kept in check/locks/.work/; nothing else uses the network.
 """
@@ -32,17 +34,27 @@ REJECTED_SETS = {
     "genesis-n12-m2-10-11-not-ready": (10, 11),
     "genesis-n20-m1-18-not-ready": (18,),
 }
+# Vector id -> the member positions whose signatures go into the quantum-resistant lock, and its result
+# (https://github.com/nervosnetwork/quantum-resistant-lock-script/blob/a4c988a3ca2165581469b440f99aa4c8835abe35/contracts/c-sphincs-all-in-one-lock/ckb-sphincsplus-common.h#L52-L64):
+# 106 for the wrong number of signatures or a missing required member, 107 for a signature that fails.
+SLH_DSA_SETS = {
+    "slh-dsa-every-set": {(0, 1, 3): 106, (1, 3): 106},
+    "slh-dsa-altered-output": {(0, 2): 107},
+    "slh-dsa-member-twice": {(0, 1): 0},
+}
 
 
 def read(path: pathlib.Path) -> dict:
     return json.loads(path.read_text(encoding="ascii"))
 
 
-def witness_with_lock(lock: bytes) -> str:
-    """A WitnessArgs holding only a lock: a table of three BytesOpt fields, the last two absent."""
-    size = 16 + 4 + len(lock)
-    parts = [size, 16, 20 + len(lock), 20 + len(lock), len(lock)]
-    return "0x" + (b"".join(x.to_bytes(4, "little") for x in parts) + lock).hex()
+def witness_with_lock(lock: bytes, template: str) -> str:
+    """The template, a WitnessArgs table of three BytesOpt fields without its lock, or "0x" for none, with `lock`."""
+    w = bytes.fromhex(template[2:]) or (16).to_bytes(4, "little") * 4
+    size, _, input_type, output_type = (int.from_bytes(w[i : i + 4], "little") for i in range(0, 16, 4))
+    added = 4 + len(lock)
+    parts = [size + added, 16, input_type + added, output_type + added, len(lock)]
+    return "0x" + (b"".join(x.to_bytes(4, "little") for x in parts) + lock + w[input_type:]).hex()
 
 
 def run(debugger: str, mock_tx: dict, input_index: int, name: str) -> tuple[bool, str]:
@@ -63,15 +75,22 @@ def run(debugger: str, mock_tx: dict, input_index: int, name: str) -> tuple[bool
 
 def forced(sheet: dict, group: dict, positions: tuple[int, ...]) -> dict:
     """The file's transaction with the group's lock written from the signatures at `positions`, in member order."""
-    config = sheet["multisig_configs"][_args(sheet, group)[:42]]
-    members = config["public_key_hashes"]
-    script = bytes([0, config["require_first_n"], config["threshold"], len(members)]) + b"".join(
-        bytes.fromhex(k[2:]) for k in members
-    )
+    args = _args(sheet, group)
+    slh_dsa = len(args) == 2 + 2 * 32
+    config = sheet["multisig_configs"][args if slh_dsa else args[:42]]
+    keys = config["public_keys" if slh_dsa else "public_key_hashes"]
     sigs = sheet["signatures"][group["lock_hash"]]
-    lock = script + b"".join(bytes.fromhex(sigs[members[p]][2:]) for p in positions)
+    members = [bytes.fromhex(k[2:]) for k in keys]
+    signed = {p: bytes.fromhex(sigs[keys[p]][2:]) for p in positions}
+    lock = bytes([0x80 if slh_dsa else 0, config["require_first_n"], config["threshold"], len(keys)])
+    if slh_dsa:
+        for p, m in enumerate(members):
+            lock += bytes([m[0] | (p in signed)]) + m[1:] + signed.get(p, b"")
+    else:
+        lock += b"".join(members) + b"".join(signed.values())
     tx = json.loads(json.dumps(sheet["transaction"]))
-    tx["witnesses"][group["inputs"][0]] = witness_with_lock(lock)
+    i = group["inputs"][0]
+    tx["witnesses"][i] = witness_with_lock(lock, tx["witnesses"][i])
     return tx
 
 
@@ -96,6 +115,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--debugger", default="ckb-debugger")
     parser.add_argument("--rpc", default="https://mainnet.ckb.dev/")
+    parser.add_argument("--testnet-rpc", default="https://testnet.ckb.dev/")
     parser.add_argument("folders", nargs="+", type=pathlib.Path)
     args = parser.parse_args(argv)
     # The debugger by its full path: `shutil.which` also finds `ckb-debugger.exe` on Windows from a name without it,
@@ -105,10 +125,21 @@ def main(argv: list[str]) -> int:
         print(f"locks: no ckb-debugger at {args.debugger}")
         return 1
     args.debugger = str(pathlib.Path(found).resolve())
-    cells = CodeCells(HERE / "code-cells.json", WORK / "binaries", args.rpc)
+    rpc = {"mainnet": args.rpc, "testnet": args.testnet_rpc}
+    cells = CodeCells(HERE / "code-cells.json", WORK / "binaries", rpc)
     problems, ran, controls = [], 0, 0
     for folder in [f for root in args.folders for f in vector_folders(root)]:
         expected = read(folder / "expected.json")
+        for positions, result in SLH_DSA_SETS.get(folder.name, {}).items():
+            sheet = read(folder / ("attack.json" if (folder / "attack.json").exists() else "merged.json"))
+            # The lock's group is the one whose signers are public keys; in these vectors it starts at input 0.
+            h = next(h for h, e in sheet["signatures"].items() if any(len(signer) != 42 for signer in e))
+            tx = forced(sheet, {"lock_hash": h, "inputs": [0]}, positions)
+            name = f"control-{folder.name}-{'-'.join(map(str, positions))}"
+            _, line = run(args.debugger, mock(tx, sheet, cells), 0, name)
+            controls += 1
+            if line != f"Run result: {result}":
+                problems.append(f"control {folder.name} {positions}: {line!r}, not {result}")
         if expected.get("outcome") != "accepted" or "shown" not in expected:
             continue
         sheet = read(folder / ("attack.json" if (folder / "attack.json").exists() else "merged.json"))

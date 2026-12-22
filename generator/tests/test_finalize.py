@@ -68,6 +68,21 @@ class FinalizeTest(unittest.TestCase):
         (st,) = finalize.status(accepted, v).values()
         self.assertEqual(st.chosen, (0, 1, 2))
 
+    def test_the_quantum_resistant_lock_takes_exactly_m_signatures_the_required_one_first(self):
+        accepted, v = state("slh-dsa-every-set")
+        group = next(g for g in accepted.groups.values() if g.kind == scripts.MULTISIG_SLH_DSA)
+        st = finalize.status(accepted, v)[group.lock_hash]
+        self.assertEqual((st.signed, st.usable, st.chosen), ((0, 1, 3), (0, 1, 3), (0, 1)))
+        tx, partial = finalize.finalize(accepted, v)
+        self.assertFalse(partial)
+        entries, expected = v.signatures[group.lock_hash], bytes([0x80, 1, 2, 12])
+        for p, key in enumerate(group.config.public_keys):
+            expected += bytes([key[0] + (p < 2)]) + key[1:] + (entries[key] if p < 2 else b"")
+        template = molecule.decode_witness_args(accepted.sheet.transaction.witnesses[0])
+        w = molecule.decode_witness_args(tx.witnesses[0])
+        self.assertEqual(w.lock, expected)
+        self.assertEqual((w.input_type, w.output_type), (template.input_type, template.output_type))
+
     def test_partial_finalize_leaves_carried_witnesses(self):
         for case in ("unknown-lock-partial", "omnilock-multisig-carried"):
             accepted, v = state(case)

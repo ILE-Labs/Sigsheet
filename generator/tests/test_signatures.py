@@ -53,6 +53,28 @@ class SignaturesTest(unittest.TestCase):
         self.assertEqual(out.signatures[bytes.fromhex(self.group[2:])][bytes.fromhex(signer[2:])].hex(), sig[2:])
         self.assertEqual(len(out.normalized), 1)
 
+    def test_the_quantum_resistant_locks_signatures(self):
+        v = canonical.check((ROOT / "cases/slh-dsa-2of3-testnet/merged.json").read_bytes())
+        ((group, entries),) = v["signatures"].items()
+        self.assertEqual(
+            {("0x" + s.hex()): "0x" + sig.hex() for s, sig in verify(v).signatures[bytes.fromhex(group[2:])].items()},
+            entries,
+        )
+        signer, sig = next(iter(entries.items()))
+        unsigned = next(m for m in next(iter(v["multisig_configs"].values()))["public_keys"] if m not in entries)
+        for wrong, reason in (
+            ({unsigned: sig}, "drop.mismatch"),
+            ({unsigned: "0x" + "00" * 7856}, "drop.mismatch"),
+            ({"0x6e" + signer[4:]: sig}, "drop.not-member"),
+            ({"0x" + "cd" * 20: "0x" + "00" * 65}, "drop.not-member"),
+        ):
+            changed = copy.deepcopy(v)
+            changed["signatures"][group].update(wrong)
+            out = verify(changed)
+            self.assertEqual([d.reason for d in out.dropped], [reason])
+            self.assertEqual(len(out.signatures[bytes.fromhex(group[2:])]), 2)
+            self.assertEqual(out.normalized, ())
+
     def test_carried_entries_are_kept_unverified(self):
         v = canonical.check((ROOT / "cases/unknown-lock-partial/merged.json").read_bytes())
         out = verify(v)

@@ -10,7 +10,7 @@ never calls a node.
 
 from ..ckb import dao, rpc_json
 from ..ckb.molecule import Transaction, transaction_hash
-from .schema import MultisigConfig, Sheet
+from .schema import Config, Sheet
 
 
 class CreateError(ValueError):
@@ -30,7 +30,7 @@ def _previous(node: dict, h: bytes):
     return raw
 
 
-def create(transaction: Transaction, node: dict, configs: dict[bytes, MultisigConfig]) -> Sheet:
+def create(transaction: Transaction, node: dict, configs: dict[bytes, Config]) -> Sheet:
     context = {}
     for i in transaction.raw.inputs:
         h = i.previous_output.tx_hash

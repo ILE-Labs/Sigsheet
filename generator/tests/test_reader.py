@@ -38,6 +38,7 @@ class ReaderChecksTest(unittest.TestCase):
     def setUp(self):
         self.s1 = value("cases/S1-genesis-2of3/merged.json")
         self.dao = value("cases/dao-two-deposits/merged.json")
+        self.slh = value("cases/slh-dsa-2of3-testnet/merged.json")
         self.prev = next(iter(self.s1["context"]))
         self.cfg = next(iter(self.s1["multisig_configs"]))
 
@@ -49,6 +50,7 @@ class ReaderChecksTest(unittest.TestCase):
     def test_the_vectors_are_accepted(self):
         self.assertIsNone(refusal(self.s1))
         self.assertIsNone(refusal(self.dao))
+        self.assertIsNone(refusal(self.slh))
 
     def test_canonical_json(self):
         good = canonical.encode(self.s1)
@@ -123,6 +125,14 @@ class ReaderChecksTest(unittest.TestCase):
             return rekey(v, self.prev)
 
         self.refuses("lock.multisig-args", args_21)
+        (prev,) = self.slh["context"]
+        for args in ("0x" + "11" * 20, "0x" + "11" * 28, "0x" + "11" * 33):
+
+            def slh_dsa_args(v, args=args):
+                v["context"][prev]["outputs"][0]["lock"]["args"] = args
+                return rekey(v, prev)
+
+            self.refuses("lock.multisig-args", slh_dsa_args, "slh")
 
     def test_configs(self):
         self.refuses("multisig-configs.values", lambda v: v["multisig_configs"][self.cfg].update(threshold=0))
@@ -139,6 +149,48 @@ class ReaderChecksTest(unittest.TestCase):
         )
         self.assertEqual(refusal(value("attacks/unused-config/attack.json")), "multisig-configs.unused")
         self.refuses("multisig-configs.missing", lambda v: v["multisig_configs"].clear())
+
+    def test_the_quantum_resistant_locks_configs(self):
+        (args,) = self.slh["multisig_configs"]
+        keys = self.slh["multisig_configs"][args]["public_keys"]
+        short, small = "0x" + "11" * 20, self.slh["multisig_configs"][args]
+        for check_id, mutate in (
+            ("multisig-configs.values", lambda c: c.update(threshold=4)),
+            ("multisig-configs.values", lambda c: c.update(public_keys=[])),
+            ("multisig-configs.repeated-key", lambda c: c.update(public_keys=[keys[0], keys[0], keys[2]])),
+            ("multisig-configs.hash", lambda c: c.update(public_keys=[keys[1], keys[0], keys[2]])),
+            ("multisig-configs.hash", lambda c: c.update(public_keys=["0x6e" + keys[0][4:], *keys[1:]])),
+            ("schema.multisig-configs", lambda c: c.update(public_keys=["0x63" + keys[0][4:], *keys[1:]])),
+            ("schema.multisig-configs", lambda c: c.update(public_keys=["0x64" + keys[0][4:], *keys[1:]])),
+            ("schema.multisig-configs", lambda c: c.update(public_keys=["0x" + keys[0][4:], *keys[1:]])),
+            ("schema.multisig-configs", lambda c: c.update(public_keys=[short, *keys[1:]])),
+            ("schema.multisig-configs", lambda c: c.update(public_key_hashes=c.pop("public_keys"))),
+        ):
+            self.refuses(check_id, lambda v, mutate=mutate: mutate(v["multisig_configs"][args]), "slh")
+        self.refuses("multisig-configs.missing", lambda v: v["multisig_configs"].clear(), "slh")
+        self.refuses("schema.multisig-configs", lambda v: v["multisig_configs"].update({short: small}), "slh")
+        self.refuses("schema.multisig-configs", lambda v: v["multisig_configs"].update({args + "00": small}), "slh")
+        self.assertEqual(refusal(value("attacks/slh-dsa-member-twice/attack.json")), "multisig-configs.repeated-key")
+
+    def test_the_quantum_resistant_locks_signature_sizes(self):
+        ((_, entries),) = self.slh["signatures"].items()
+        signer, sig = next(iter(entries.items()))
+        for name, signature in (
+            (signer, sig[:-2]),
+            (signer, sig + "00"),
+            (signer, "0x" + "00" * 65),
+            (signer, "0x" + "00" * 17088),
+            ("0x63" + signer[4:], sig),
+            ("0x" + signer[4:], sig),
+            ("0x" + "11" * 20, sig),
+        ):
+            self.refuses(
+                "schema.signatures",
+                lambda v, name=name, signature=signature: next(iter(v["signatures"].values())).update(
+                    {name: signature}
+                ),
+                "slh",
+            )
 
     def test_templates(self):
         self.refuses("template.missing", lambda v: v["transaction"].update(witnesses=[]))

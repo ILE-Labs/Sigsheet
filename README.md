@@ -59,7 +59,7 @@ Today's conversions also lose signatures. With Neuron v0.204.1's own code, impor
 There's nothing to convert. Sigsheet is one file and one set of rules that every tool follows ([the specification](spec/sigsheet.md)):
 - **One format.** Each wallet supports one format, not every other wallet's.
 - **No collector.** Signatures are kept per lock group and per signer, so anyone can merge copies, in any order, and get the same bytes. At design stage, that rule gave one result in 2,000 of 2,000 trials ([X3a](https://github.com/ILE-Labs/Sigsheet/blob/e4896d399799786b8bf10dc9254c9b515aa48d18/experiments/X3a/results.md#2-only-the-candidate-rule-gives-one-result-in-any-order-with-junk)).
-- **The same checks everywhere.** Every implementation uses one canonical form, the same reader checks and the same [44 test vectors](vectors/).
+- **The same checks everywhere.** Every implementation uses one canonical form, the same reader checks and the same [53 test vectors](vectors/).
 
 ### Why isn't the Sigsheet tool a bridge?
 
@@ -92,7 +92,7 @@ Both must give every result in the vectors, byte for byte. A wallet that uses on
 - **The wallet each signer already has.** A multisig group's members can use different wallets, and sign in any order.
 - **Nobody collecting.** Each signer passes the file on or posts a copy, and anyone can merge the copies and finalize.
 - **A check before signing.** Every signer can check the transaction offline, from the file alone, before signing it.
-- **All three multisig deployments,** genesis, 2024 and v2, plus the single-key lock, in one format.
+- **All three multisig deployments,** genesis, 2024 and v2, plus the single-key lock and the deployed quantum-resistant lock, in one format.
 - **One standard to build on.** Wallets and tools get tested libraries and shared test vectors, instead of each inventing its own format. v1.0 is planned as a stable specification with a conformance suite, proposed as a CKB RFC ([v1.0](https://github.com/ILE-Labs/Sigsheet/milestone/7)).
 
 ## How it works
@@ -113,8 +113,8 @@ A Sigsheet file is one JSON object with exactly seven fields ([spec §2](spec/si
 | `context` | The previous transaction of every input, keyed by its hash: the raw transaction, without witnesses |
 | `headers` | A block header for every header dep, keyed by its block hash |
 | `inclusion_proofs` | For a Nervos DAO withdrawal, the proofs that its previous transactions are in their blocks |
-| `multisig_configs` | Each multisig config (members, `require_first_n`, `threshold`), keyed by the blake160 of its multisig script |
-| `signatures` | `{lock script hash: {signer key hash: 65-byte signature}}` |
+| `multisig_configs` | Each multisig config (members, `require_first_n`, `threshold`), keyed by the blake160 of its multisig script. The quantum-resistant lock's lists public keys, keyed by the lock's args |
+| `signatures` | `{lock script hash: {signer key hash: 65-byte signature}}`. For the quantum-resistant lock, the signer is a public key and its signature is 7,856 to 49,856 bytes |
 
 The file is canonical: RFC 8785 JSON in ASCII, with keys sorted, no whitespace, lowercase hex and no trailing newline. One content therefore has exactly one byte string, so files can be compared, hashed and merged byte for byte ([spec §3](spec/sigsheet.md#3-the-canonical-form)).
 
@@ -167,8 +167,8 @@ A reader refuses a file at the first check that fails, and names that check's id
   - no input is listed twice;
   - every template has its exact form.
 - **Signatures** ([spec §7](spec/sigsheet.md#7-signatures)):
-  - Membership is checked before any key recovery.
-  - Each kept signature is normalized to low-s.
+  - Membership is checked before any key recovery or verification.
+  - Each kept secp256k1 signature is normalized to low-s.
   - A signature that fails is dropped and named with a reason; it is never a reason to refuse the file.
 - **What a signer is shown** is derived from the checked file only, never from a label the file declares ([spec §9](spec/sigsheet.md#9-what-a-signer-is-shown)):
   - every input and output;
@@ -180,7 +180,7 @@ A reader refuses a file at the first check that fails, and names that check's id
 - **Four checks need a node,** and run when a transaction is created or sent ([spec §10](spec/sigsheet.md#10-creating-and-sending-the-steps-that-need-a-node)):
   - the inputs are unspent;
   - the cell deps resolve and every type script passes;
-  - for a `data1` lock whose code cell the wallet doesn't know, the inputs are on the wallet's network;
+  - for a `data1` or `data2` lock whose code cell the wallet doesn't know, the inputs are on the wallet's network;
   - for a genesis multisig with more than 10 members, the finalized set passes the node's `test_tx_pool_accept`.
 
 The [security considerations](spec/sigsheet.md#13-security-considerations) list each attack considered, what stops it, and the vector that tests it.
@@ -195,8 +195,11 @@ Version 1 signs these locks. It identifies each from the spent cell's code hash 
 | Multisig, genesis deployment | `type` | mainnet and testnet |
 | Multisig, 2024 deployment | `type` | mainnet and testnet (a different code hash on each) |
 | Multisig v2 | `data1` | mainnet and testnet |
+| Quantum-resistant multisig ([`c-sphincs-all-in-one-lock`](https://github.com/nervosnetwork/quantum-resistant-lock-script/tree/a4c988a3ca2165581469b440f99aa4c8835abe35)) | `type` on mainnet, `data2` on testnet | mainnet and testnet (a different code hash on each) |
 
 A transaction may also spend from other locks, such as Omnilock. Version 1 carries those groups and their signatures unchanged, and when it finalizes it leaves their witnesses for their own signers ([spec §8.3](spec/sigsheet.md#83-finalize)).
+
+The quantum-resistant lock's members sign with SLH-DSA, with any of its 12 parameter sets. The specification states its message, its sizes and its witness ([spec §6.3](spec/sigsheet.md#63-the-quantum-resistant-lock)).
 
 The genesis multisig binary rejects some valid signature sets. Finalizing picks a set the binary accepts, and the specification states the rule ([spec §8.2](spec/sigsheet.md#82-ready)).
 
@@ -238,8 +241,8 @@ See [`generator/README.md`](generator/README.md) for both.
 ### Run the independent check
 
 [`check/`](check/) confirms every vector with code that isn't the generator's:
-- every group's message, computed by CCC's and ckb-cli's own code;
-- every signature, recovered to the member it is filed under;
+- every group's message, computed by CCC's and ckb-cli's own code, except the quantum-resistant lock's, which they have no code for;
+- every secp256k1 signature, recovered to the member it is filed under;
 - every final transaction, run through the deployed lock binaries under ckb-debugger, with negative controls that must fail as the chain does.
 
 You need Node 22, Rust 1.100 and ckb-debugger v1.1.1. The commands are in [`check/README.md`](check/README.md).
@@ -255,14 +258,14 @@ The vectors (see [`vectors/README.md`](vectors/README.md)):
 
 | Kind | How many | What each one holds |
 |---|---|---|
-| Cases (`vectors/cases/`) | 24 | The recorded input, the file as created, one copy per signature, the merged file, the final transaction, and `expected.json`: the outcome, the unsigned id, every group's message, what a signer is shown and the SHA-256 of every file |
-| Attacks (`vectors/attacks/`) | 18 | The attack file and its expected result: refused with a check id, or accepted with named signatures dropped, plus the result of merging it with the honest file |
+| Cases (`vectors/cases/`) | 26 | The recorded input, the file as created, one copy per signature, the merged file, the final transaction, and `expected.json`: the outcome, the unsigned id, every group's message, what a signer is shown and the SHA-256 of every file |
+| Attacks (`vectors/attacks/`) | 25 | The attack file and its expected result: refused with a check id, or accepted with named signatures dropped, plus the result of merging it with the honest file |
 | Mainnet (`vectors/mainnet/`) | 2 | Only expected values and digests; `fetch-mainnet` rebuilds the files |
 
-The cases cover all three multisig deployments, `require_first_n`, a `since` in the lock args, two groups, multisig with single-key, a Neuron export, extra witnesses, Nervos DAO withdrawals with and without proofs, creation from a node's answers, locks version 1 doesn't sign, and genesis multisig positions. The vectors' sources:
-- the recorded cases come from a local development chain;
+The cases cover all three multisig deployments, `require_first_n`, a `since` in the lock args, two groups, multisig with single-key, a Neuron export, extra witnesses, Nervos DAO withdrawals with and without proofs, creation from a node's answers, locks version 1 doesn't sign, genesis multisig positions, and the quantum-resistant lock with every parameter set. The vectors' sources:
+- the recorded cases come from a local development chain, except one, a quantum-resistant payment from testnet;
 - the two mainnet vectors come from mainnet;
-- the six synthetic cases were signed once, with keys held only in memory.
+- the seven synthetic cases were signed once, with keys held only in memory.
 
 No private key is in the repository.
 
@@ -306,7 +309,7 @@ It also has a runner that re-runs the design-stage benchmarks on your machine: `
 
 The branch is never merged into `main`, and its numbers are labelled design-stage.
 
-A file that has at least one multisig group, and no header deps or carried locks, maps losslessly onto a profile of CoBuild's building packet ([spec Annex A](spec/sigsheet.md#annex-a-informative-the-cobuild-profile)). Sigsheet complements CKB IDL instead of duplicating it ([spec Annex B](spec/sigsheet.md#annex-b-informative-the-boundary-with-ckb-idl)).
+A file that has at least one multisig group, and no header deps, carried locks or quantum-resistant lock, maps losslessly onto a profile of CoBuild's building packet ([spec Annex A](spec/sigsheet.md#annex-a-informative-the-cobuild-profile)). Sigsheet complements CKB IDL instead of duplicating it ([spec Annex B](spec/sigsheet.md#annex-b-informative-the-boundary-with-ckb-idl)).
 
 ## Contributing
 

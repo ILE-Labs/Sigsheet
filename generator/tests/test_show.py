@@ -29,6 +29,14 @@ class ShowTest(unittest.TestCase):
         v = view("cases/S1-genesis-2of3/merged.json")
         self.assertEqual([o["label"] for o in v["outputs"]], ["payment", "back to the lock of input 0"])
 
+    def test_the_quantum_resistant_lock_has_a_network_and_checks_no_since(self):
+        v = canonical.check((ROOT / "cases/slh-dsa-2of3-testnet/file.json").read_bytes())
+        v["transaction"]["inputs"][0]["since"] = "0x8000000000000001"
+        accepted = reader.read(canonical.encode(v))
+        shown = show.view(accepted, signatures.verify(accepted))
+        self.assertEqual((shown["network"], shown["warnings"]), ("testnet", []))
+        self.assertEqual(shown["groups"][0]["members"], next(iter(v["multisig_configs"].values()))["public_keys"])
+
     def test_the_since_rule_by_deployment(self):
         self.assertIn(
             "since-rejected", [w["id"] for w in view("attacks/since-rejected-by-lock/attack.json")["warnings"]]

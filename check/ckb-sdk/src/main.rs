@@ -7,7 +7,8 @@
 //! - ckb-sdk 5.0.0's own script signers (`SecpMultisigScriptSigner`, `SecpSighashScriptSigner`) through
 //!   `ScriptSigner::sign_tx`, with a signer that records the message it is asked to sign.
 //!
-//! Each group is found again from the file's context and must match `expected.json`'s lock hash and inputs.
+//! Each group is found again from the file's context and must match `expected.json`'s lock hash and inputs. Groups of
+//! the quantum-resistant lock are left out: neither has code for it, and `check/locks` runs its deployed binaries.
 //!
 //! Usage: check-ckb-sdk <vector folder>...
 
@@ -178,7 +179,7 @@ fn check_vector(dir: &Path, problems: &mut Vec<String>) -> usize {
     let mut checked = 0;
     for g in expected["shown"]["groups"].as_array().unwrap() {
         let kind = g["kind"].as_str().unwrap();
-        if kind == "carried" {
+        if kind == "carried" || kind == "multisig-slh-dsa" {
             continue;
         }
         let inputs: Vec<usize> = g["inputs"]

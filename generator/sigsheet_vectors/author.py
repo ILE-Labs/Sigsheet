@@ -1,6 +1,7 @@
 """One-time authoring of the vector inputs that no recording holds.
 
-The synthetic cases (a lock version 1 carries, an Omnilock multisig-mode group, the genesis positions) and the attack
+The synthetic cases (a lock version 1 carries, an Omnilock multisig-mode group, the genesis positions, a group of the
+quantum-resistant lock with every parameter set) and the attack
 inputs need new signatures, new key hashes or random bytes. This module makes them once: every key is made in memory
 from `secrets`, used to sign, and dropped; only key hashes, signatures and bytes are written, into each vector's
 `input.json`. It writes only the inputs that don't exist yet, so running it again changes nothing. Building and
@@ -13,14 +14,14 @@ import dataclasses
 import pathlib
 import secrets
 
-from .ckb import rpc_json, scripts
+from .ckb import rpc_json, scripts, slh_dsa
 from .ckb.hashing import blake160, ckbhash
-from .ckb.molecule import Script, dynvec, encode_bytes, script_hash, transaction_hash
+from .ckb.molecule import Script, WitnessArgs, dynvec, encode_bytes, encode_witness_args, script_hash, transaction_hash
 from .ckb.rpc_json import fmt_bytes, fmt_uint
 from .ckb.secp256k1 import N, high_s_twin, public_key, sign
 from .sigsheet import canonical, reader
 from .sigsheet.messages import message
-from .sigsheet.schema import MultisigConfig, config_to_json
+from .sigsheet.schema import Config, MultisigConfig, SlhDsaConfig, config_to_json
 from .vectors.cases import encode, sheet_from_input
 
 ROOT = pathlib.Path(__file__).resolve().parents[2] / "vectors"
@@ -39,6 +40,7 @@ def _dep(tx_hash: str, index: int) -> dict:
 SINGLE_KEY_DEPS = _dep("0x71a7ba8fc96349fea0ed3a5c47992e3b4084b031a42264a018e0072e8172e46c", 0)
 GENESIS_DEPS = _dep("0x71a7ba8fc96349fea0ed3a5c47992e3b4084b031a42264a018e0072e8172e46c", 1)
 V2_DEPS = _dep("0x6888aa39ab30c570c2c30d9d5684d3769bf77265a7973211a3c087fe8efbf738", 0)
+SLH_DSA_DEPS = {**_dep("0x4598d00df2f3dc8bc40eee38689a539c94f6cc3720b7a2a6746736daa60f500a", 0), "dep_type": "code"}
 
 
 class Key:
@@ -52,8 +54,25 @@ class Key:
         self._secret = secret
         self.hash = blake160(public_key(secret))
 
+    @property
+    def signer(self) -> bytes:
+        return self.hash
+
     def sign(self, msg: bytes) -> bytes:
         return sign(msg, self._secret)
+
+
+class SlhDsaKey:
+    """An SLH-DSA key made in memory; only its signer's name, the parameter byte and the public key, leaves this
+    module."""
+
+    def __init__(self, parameter_byte: int):
+        self._set = scripts.SLH_DSA_SETS[parameter_byte]
+        self._secret, public = slh_dsa.keygen(self._set, secrets.token_bytes(3 * self._set.n))
+        self.signer = bytes([parameter_byte]) + public
+
+    def sign(self, msg: bytes) -> bytes:
+        return slh_dsa.sign(self._set, self._secret, msg, secrets.token_bytes(self._set.n))
 
 
 def _script(code_hash: bytes, hash_type: str, args: bytes) -> dict:
@@ -70,7 +89,7 @@ def _cell(capacity: int, lock: dict, type_: dict | None = None) -> dict:
 
 
 def _synthetic(
-    outputs_spent: list[tuple[dict, str]], outputs: list[dict], deps: list[dict], configs: list[MultisigConfig]
+    outputs_spent: list[tuple[dict, str]], outputs: list[dict], deps: list[dict], configs: list[Config]
 ) -> dict:
     """An input with one synthetic previous transaction holding the spent cells, and a transaction spending them."""
     prev = {
@@ -111,8 +130,8 @@ def _accepted(inp: dict) -> reader.Accepted:
     return reader.read(encode(sheet_from_input(inp)), False)
 
 
-def _sign(inp: dict, lock: dict, signers: list[Key], as_kind: str | None = None) -> list[dict]:
-    """Signatures over the group's message, each filed under its key hash. `as_kind` signs a carried group's message
+def _sign(inp: dict, lock: dict, signers: list[Key | SlhDsaKey], as_kind: str | None = None) -> list[dict]:
+    """Signatures over the group's message, each filed under its signer. `as_kind` signs a carried group's message
     by another kind's rule, to make a realistic 65-byte entry that the reader keeps unverified."""
     accepted = _accepted(inp)
     group = accepted.groups[bytes.fromhex(lock_hash(lock)[2:])]
@@ -120,7 +139,7 @@ def _sign(inp: dict, lock: dict, signers: list[Key], as_kind: str | None = None)
         group = dataclasses.replace(group, kind=as_kind)
     msg = message(accepted, group)
     return [
-        {"group": lock_hash(lock), "signer": fmt_bytes(k.hash), "signature": fmt_bytes(k.sign(msg))} for k in signers
+        {"group": lock_hash(lock), "signer": fmt_bytes(k.signer), "signature": fmt_bytes(k.sign(msg))} for k in signers
     ]
 
 
@@ -168,6 +187,84 @@ def genesis(n: int, m: int, r: int, signers: list[int]) -> dict:
     inp = _synthetic([(_cell(1000 * CKB, lock), "0x")], [_cell(1000 * CKB - 100_000, payee)], [GENESIS_DEPS], [cfg])
     inp["signatures"] = _sign(inp, lock, [keys[i] for i in signers])
     return inp
+
+
+def _slh_dsa_lock(keys: list[SlhDsaKey], r: int, m: int) -> tuple[dict, SlhDsaConfig]:
+    cfg = SlhDsaConfig(r, m, tuple(k.signer for k in keys))
+    return _script(scripts.SLH_DSA_MAINNET_CODE_HASH, "type", cfg.key()), cfg
+
+
+def slh_dsa_every_set() -> dict:
+    """A 2-of-12 group of the quantum-resistant lock with a member for each parameter set, the first one required,
+    beside a v2 group. Everything the lock's message covers is there: another lock's input, a token cell, a template
+    with both fields, the group's other witness and one beyond the inputs. Three members signed; the lock takes two."""
+    others = [b for b in scripts.SLH_DSA_SETS if b not in (0x6E, 0x66)]
+    keys = [SlhDsaKey(b) for b in (0x6E, 0x66, *others)]
+    slh_lock, slh_cfg = _slh_dsa_lock(keys, 1, 2)
+    m = [Key() for _ in range(3)]
+    ms_lock, cfg = _multisig((scripts.V2_CODE_HASH, "data1"), m, 0, 2)
+    token = _script(XUDT_CODE_HASH, "data1", b"\x11" * 32)
+    amount = fmt_bytes((1_000_000).to_bytes(16, "little"))
+    inp = _synthetic(
+        [
+            (_cell(1000 * CKB, slh_lock), "0x"),
+            (_cell(500 * CKB, ms_lock), "0x"),
+            (_cell(200 * CKB, slh_lock, token), amount),
+        ],
+        [_cell(1500 * CKB - 100_000, ms_lock), _cell(200 * CKB, slh_lock, token)],
+        [SLH_DSA_DEPS, V2_DEPS],
+        [slh_cfg, cfg],
+    )
+    template = encode_witness_args(WitnessArgs(None, b"\x01" * 8, b"\x02"))
+    inp["transaction"]["outputs_data"][1] = amount
+    inp["transaction"]["witnesses"] = [fmt_bytes(template), "0x", "0xc0ffee", "0xdeadbeef"]
+    inp["signatures"] = _sign(inp, slh_lock, [keys[0], keys[1], keys[3]]) + _sign(inp, ms_lock, m[:2])
+    return inp
+
+
+def slh_dsa_member_twice() -> dict:
+    """A 2-of-3 group whose config lists one key twice, with that key's one signature. The lock takes it at both
+    places, so the reader refuses the config; the message, which no config enters, is computed without it."""
+    one, two = SlhDsaKey(0x62), SlhDsaKey(0x62)
+    lock, cfg = _slh_dsa_lock([one, one, two], 0, 2)
+    payee = _script(scripts.SINGLE_KEY_CODE_HASH, "type", Key().hash)
+    inp = _synthetic([(_cell(1000 * CKB, lock), "0x")], [_cell(1000 * CKB - 100_000, payee)], [SLH_DSA_DEPS], [cfg])
+    sheet = sheet_from_input(inp)
+    ((prev),) = sheet.context.values()
+    group = reader.Group(b"", prev.outputs[0].lock, scripts.MULTISIG_SLH_DSA, (0,), None)
+    msg = message(reader.Accepted(sheet, {}, ((prev.outputs[0], b""),), b"", False), group)
+    entry = {"group": lock_hash(lock), "signer": fmt_bytes(one.signer), "signature": fmt_bytes(one.sign(msg))}
+    inp["signatures"] = [entry]
+    return inp
+
+
+def slh_dsa_attack_inputs() -> dict[str, dict]:
+    """The attacks on the recorded testnet payment of the quantum-resistant lock that need no recording of their own."""
+    base, source = "slh-dsa-2of3-testnet", "the quantum-resistant lock's rules (specification section 6.3)"
+    inp = canonical.check((ROOT / "cases" / base / "input.json").read_bytes())
+    group, one = inp["signatures"][0]["group"], inp["signatures"][0]
+    (cfg,) = inp["multisig_configs"].values()
+    unsigned = next(k for k in cfg["public_keys"] if k not in [e["signer"] for e in inp["signatures"]])
+    accepted = _accepted(inp)
+    msg = message(accepted, accepted.groups[bytes.fromhex(group[2:])])
+    secp, outsider = Key(), SlhDsaKey(0x62)
+
+    def entries(*pairs: tuple[str, str]) -> dict:
+        added = [{"group": group, "signer": signer, "signature": sig} for signer, sig in pairs]
+        return _base(base, "file", {"kind": "add-signatures", "entries": added}, source)
+
+    return {
+        "slh-dsa-wrong-signature-size": entries((one["signer"], one["signature"][:-2])),
+        "slh-dsa-wrong-key-type": entries(
+            ("0x6e" + one["signer"][4:], one["signature"]), (fmt_bytes(secp.signer), fmt_bytes(secp.sign(msg)))
+        ),
+        "slh-dsa-non-member-signature": entries((fmt_bytes(outsider.signer), fmt_bytes(outsider.sign(msg)))),
+        "slh-dsa-misfiled-signature": entries((unsigned, one["signature"])),
+        "slh-dsa-altered-output": _base(
+            base, "merged", {"kind": "lower-output-capacity", "output": 1, "by": fmt_uint(50 * CKB)}, source
+        ),
+        "slh-dsa-member-twice": {**slh_dsa_member_twice(), "base": None, "source": f"{source}; {SYNTHETIC}"},
+    }
 
 
 def single_key_args_32() -> dict:
@@ -330,6 +427,7 @@ def attack_inputs() -> dict[str, dict]:
             {"kind": "set-since", "input": 0, "since": fmt_uint(0x8000000000000001)},
             "XRT-3 C",
         ),
+        **slh_dsa_attack_inputs(),
     }
 
 
@@ -341,6 +439,7 @@ def case_inputs() -> dict[str, dict]:
         "genesis-n12-m2-10-11-not-ready": genesis(12, 2, 0, [10, 11]),
         "genesis-n12-m11-r11": genesis(12, 11, 11, list(range(11))),
         "genesis-n20-m1-18-not-ready": genesis(20, 1, 0, [18]),
+        "slh-dsa-every-set": slh_dsa_every_set(),
     }
 
 

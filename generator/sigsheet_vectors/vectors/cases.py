@@ -51,6 +51,8 @@ CASES = (
     Case("genesis-n12-m2-10-11-not-ready", "XRT-1"),
     Case("genesis-n12-m11-r11", "XRTb-1"),
     Case("genesis-n20-m1-18-not-ready", "XRT-1"),
+    Case("slh-dsa-2of3-testnet", "a testnet payment"),
+    Case("slh-dsa-every-set", "the quantum-resistant lock's rules"),
 )
 
 
@@ -96,14 +98,12 @@ def with_signatures(sheet: schema.Sheet, entries: list[tuple[bytes, bytes, bytes
 
 
 def recorded_signatures(inp: dict) -> list[tuple[bytes, bytes, bytes]]:
-    return [
-        (
-            parse_bytes(e["group"], "group", 32),
-            parse_bytes(e["signer"], "signer", 20),
-            parse_bytes(e["signature"], "signature", 65),
-        )
-        for e in inp["signatures"]
-    ]
+    out = []
+    for e in inp["signatures"]:
+        signer = parse_bytes(e["signer"], "signer")
+        size = schema.signature_size(signer)
+        out.append((parse_bytes(e["group"], "group", 32), signer, parse_bytes(e["signature"], "signature", size)))
+    return out
 
 
 def drops_json(v: signatures.Verified) -> tuple[list, list]:

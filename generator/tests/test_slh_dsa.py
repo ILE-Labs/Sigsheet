@@ -1,10 +1,13 @@
 """SLH-DSA against OpenSSL for every parameter set, and what a changed signature, message or key does."""
 
 import hashlib
+import pathlib
 import unittest
 
 from sigsheet_vectors.ckb import slh_dsa
+from sigsheet_vectors.sigsheet import canonical
 
+ROOT = pathlib.Path(__file__).resolve().parents[2] / "vectors"
 MESSAGE = bytes(range(32))
 # For each parameter set, from OpenSSL 3.5.5: the public key of the seeds 0x00, 0x01, 0x02 and so on, and the SHA-256 of
 # the signature over MESSAGE. The seeds as hex and MESSAGE in the file `message`:
@@ -94,6 +97,45 @@ class SlhDsaTest(unittest.TestCase):
         self.assertTrue(slh_dsa.verify(ps, public, MESSAGE, one) and slh_dsa.verify(ps, public, MESSAGE, two))
         with self.assertRaises(ValueError):
             slh_dsa.keygen(ps, bytes(47))
+
+
+class RecordedSignatureTest(unittest.TestCase):
+    """A signature of the recorded testnet payment, which the chain accepted."""
+
+    def setUp(self):
+        inp = canonical.check((ROOT / "cases/slh-dsa-2of3-testnet/input.json").read_bytes())
+        (self.message,) = (bytes.fromhex(m[2:]) for m in inp["recorded"]["messages"].values())
+        self.entries = [(bytes.fromhex(e["signer"][4:]), bytes.fromhex(e["signature"][2:])) for e in inp["signatures"]]
+        self.set = slh_dsa.PARAMETER_SETS["SLH-DSA-SHA2-128s"]
+
+    def verify(self, *args) -> bool:
+        return slh_dsa.verify(self.set, *args)
+
+    def test_it_verifies(self):
+        for key, signature in self.entries:
+            self.assertTrue(self.verify(key, self.message, signature))
+
+    def test_a_change_anywhere_fails(self):
+        key, signature = self.entries[0]
+        fors = self.set.n * (1 + self.set.k * (1 + self.set.a))
+        for i in (0, self.set.n, fors - 1, fors, len(signature) - 1):
+            changed = bytearray(signature)
+            changed[i] ^= 1
+            self.assertFalse(self.verify(key, self.message, bytes(changed)), i)
+        self.assertFalse(self.verify(key, self.message[:-1] + bytes([self.message[-1] ^ 1]), signature))
+        for i in (0, 31):
+            changed = bytearray(key)
+            changed[i] ^= 1
+            self.assertFalse(self.verify(bytes(changed), self.message, signature), i)
+
+    def test_another_signer_set_or_size_fails(self):
+        (key, signature), (other, _) = self.entries
+        self.assertFalse(self.verify(other, self.message, signature))
+        shake = slh_dsa.PARAMETER_SETS["SLH-DSA-SHAKE-128s"]
+        self.assertFalse(slh_dsa.verify(shake, key, self.message, signature))
+        self.assertFalse(self.verify(key, self.message, signature[:-1]))
+        self.assertFalse(self.verify(key, self.message, signature + b"\x00"))
+        self.assertFalse(self.verify(key + b"\x00", self.message, signature))
 
 
 if __name__ == "__main__":

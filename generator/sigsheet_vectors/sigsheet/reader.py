@@ -22,7 +22,7 @@ from ..ckb.molecule import (
     uint,
 )
 from . import canonical
-from .schema import MultisigConfig, SchemaError, Sheet, from_json
+from .schema import Config, SchemaError, Sheet, from_json
 
 CARRIED_LIMIT = 255
 
@@ -40,7 +40,7 @@ class Group:
     lock: Script
     kind: str | None
     inputs: tuple[int, ...]
-    config: MultisigConfig | None
+    config: Config | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,19 +121,20 @@ def _groups(spent, development_chain: bool) -> dict[bytes, tuple[Script, str | N
         if kind == scripts.SINGLE_KEY:
             _refuse_unless(len(lock.args) == 20, "lock.single-key-args", f"single-key args of {len(lock.args)} bytes")
         if kind in scripts.MULTISIG_KINDS:
-            _refuse_unless(len(lock.args) in (20, 28), "lock.multisig-args", f"multisig args of {len(lock.args)} bytes")
+            sizes = (32,) if kind == scripts.MULTISIG_SLH_DSA else (20, 28)
+            _refuse_unless(len(lock.args) in sizes, "lock.multisig-args", f"{kind} args of {len(lock.args)} bytes")
     return groups
 
 
 def _configs(sheet: Sheet, spent, groups) -> None:
     for key, c in sheet.multisig_configs.items():
-        n = len(c.public_key_hashes)
+        n = len(c.members)
         ok = 1 <= n <= 255 and 1 <= c.threshold <= n and c.require_first_n <= c.threshold
         _refuse_unless(
             ok, "multisig-configs.values", f"config 0x{key.hex()}: R {c.require_first_n}, M {c.threshold}, N {n}"
         )
     for key, c in sheet.multisig_configs.items():
-        ok = len(set(c.public_key_hashes)) == len(c.public_key_hashes)
+        ok = len(set(c.members)) == len(c.members)
         _refuse_unless(ok, "multisig-configs.repeated-key", f"config 0x{key.hex()} lists a member twice")
     for key, c in sheet.multisig_configs.items():
         _refuse_unless(c.key() == key, "multisig-configs.hash", f"config 0x{key.hex()} doesn't hash to its key")
@@ -144,7 +145,7 @@ def _configs(sheet: Sheet, spent, groups) -> None:
         )
     for lock, kind, _ in groups.values():
         if kind in scripts.MULTISIG_KINDS:
-            ok = lock.args[:20] in sheet.multisig_configs
+            ok = scripts.config_key(kind, lock.args) in sheet.multisig_configs
             _refuse_unless(ok, "multisig-configs.missing", f"no config for multisig args 0x{lock.args.hex()}")
 
 
@@ -195,7 +196,8 @@ def check(sheet: Sheet, development_chain: bool = False) -> Accepted:
     _proofs(sheet, spent)
     groups = {}
     for h, (lock, kind, inputs) in raw_groups.items():
-        config = sheet.multisig_configs[lock.args[:20]] if kind in scripts.MULTISIG_KINDS else None
+        multisig = kind in scripts.MULTISIG_KINDS
+        config = sheet.multisig_configs[scripts.config_key(kind, lock.args)] if multisig else None
         groups[h] = Group(h, lock, kind, tuple(inputs), config)
     for h, entries in sheet.signatures.items():
         g = groups.get(h)

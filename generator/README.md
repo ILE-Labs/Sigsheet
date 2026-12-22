@@ -51,10 +51,11 @@ only (`pip install ruff==0.17.4`).
 | Module | Responsibility |
 |---|---|
 | `sigsheet_vectors/__main__.py` | The command line |
-| `ckb/hashing.py` | ckbhash and blake160 |
+| `ckb/hashing.py` | ckbhash and blake160, and BLAKE2b with another personalization |
 | `ckb/molecule.py` | The CKB types, their Molecule encoding and hashes, and strict decoding |
 | `ckb/rpc_json.py` | CKB RPC JSON to and from the CKB types, with the hex rules |
 | `ckb/secp256k1.py` | Public key recovery, low-s and the high-s twin; signing for `author.py` only |
+| `ckb/slh_dsa.py` | SLH-DSA (FIPS 205) verification with all 12 parameter sets; key generation and signing for `author.py` and the tests only |
 | `ckb/merkle.py` | CBMT roots and transaction-proof verification |
 | `ckb/dao.py` | Nervos DAO cells, the deposit header index, the maximum withdraw and the minimal since |
 | `ckb/scripts.py` | The lock kinds version 1 signs, the known tokens, the cell deps of each network |
