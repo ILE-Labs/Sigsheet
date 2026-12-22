@@ -5,13 +5,16 @@ data at pinned versions, with a generic User-Agent and nothing but read calls:
 - CKB mainnet JSON-RPC (`https://mainnet.ckb.dev/` by default; `--rpc` picks another): `get_transaction` for R2, its
   previous transactions, and R1's committed transaction. Every transaction hash is recomputed.
 - GitHub: fiber-scripts' deploy file `deployment/mainnet/mainnet.json` at commit 026027f, and PR #34's four signature
-  comments by id. Each file's SHA-256 must equal `vectors/mainnet/inputs.sha256`.
+  comments by id. Each file's SHA-256 must equal `vectors/mainnet/inputs.sha256`. When `GITHUB_TOKEN` is set, GitHub's
+  API gets it, and no other host does: without one the API counts requests per IP address, which a shared machine can
+  use up (https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
 It writes only under `vectors/mainnet/.fetched/`: the fetched files in `inputs/`, and each case rebuilt as a vector
 folder. Every rebuilt file's SHA-256, the messages, the unsigned id and the final transaction hash must equal
 `vectors/mainnet/<id>/expected.json`. A fetched file already there is used again when its digest or hash checks.
 """
 
 import json
+import os
 import pathlib
 import re
 import time
@@ -50,6 +53,10 @@ class FetchError(RuntimeError):
 
 def _get(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json, */*"})
+    token = os.environ.get("GITHUB_TOKEN")
+    if token and url.startswith(f"{GITHUB_API}/"):
+        # Not repeated after a redirect, so no other host gets it.
+        req.add_unredirected_header("Authorization", f"Bearer {token}")
     with urllib.request.urlopen(req, timeout=120) as r:
         return r.read()
 

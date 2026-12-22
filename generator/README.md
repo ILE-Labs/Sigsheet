@@ -22,7 +22,8 @@ commands.
 run. `fetch-mainnet` checks every transaction hash it fetches and the SHA-256 of every GitHub file
 (`vectors/mainnet/inputs.sha256`), rebuilds R1 and R2, and compares each rebuilt file's SHA-256 and the cases' messages,
 unsigned ids and final transaction hashes with `vectors/mainnet/<id>/expected.json`. A file it has already fetched is
-used again when its digest or hash checks, so a second run needs no network.
+used again when its digest or hash checks, so a second run needs no network. With `GITHUB_TOKEN` set, it sends the token
+to GitHub's API and nowhere else.
 
 `author.py` made the inputs no recording holds, once: new signatures with keys made in memory from `secrets` and
 dropped, and the attacks' random bytes. Only key hashes and signatures are written. `build` never calls it.

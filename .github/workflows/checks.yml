@@ -1,6 +1,7 @@
 # The repository's checks: on every pull request and every push to main, on Linux, macOS and Windows.
 # Each job runs the same commands as a local run (generator/README.md, check/README.md) and fails on a formatting
-# difference, a lint warning or a failed test. Read-only: no secret, and nothing is published, released or tagged.
+# difference, a lint warning or a failed test. Read-only: nothing is published, released or tagged, and the only secret
+# is the job's own token, which can only read.
 name: checks
 
 on:
@@ -174,6 +175,8 @@ jobs:
           key: code-cells-${{ runner.os }}-${{ hashFiles('check/locks/code-cells.json') }}
       - name: Fetch R1 and R2 read-only, rebuild them and check every rebuilt file
         run: python -m sigsheet_vectors fetch-mainnet
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - name: ckb-debugger v1.1.1, checked by SHA-256
         run: >-
           python -c "import hashlib, io, sys, tarfile, urllib.request;
