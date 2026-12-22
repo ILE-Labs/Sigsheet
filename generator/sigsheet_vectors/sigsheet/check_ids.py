@@ -57,8 +57,13 @@ READER_CHECKS = (
         "multisig-configs.hash",
         "Each config's key is blake160 of its multisig script, or the quantum-resistant lock's hash of it.",
     ),
-    Check("multisig-configs.unused", "Each config's key occurs in the lock args of some input."),
+    Check(
+        "multisig-configs.unused",
+        "Each config's key occurs in the lock args of some input; a 32-byte key is the args of a quantum-resistant "
+        "group.",
+    ),
     Check("multisig-configs.missing", "Every multisig group has the config its args name."),
+    Check("multisig-configs.shared-key", "No member is in two groups of the quantum-resistant lock."),
     Check("template.missing", "The first input of every group of a kind version 1 signs has a witness."),
     Check(
         "template.form",
@@ -68,7 +73,10 @@ READER_CHECKS = (
     Check("inclusion-proofs.target", "Each proof's key is the previous transaction of a Nervos DAO withdrawing input."),
     Check("inclusion-proofs.header", "Each proof's block hash is a carried header."),
     Check("inclusion-proofs.verify", "Each proof verifies against that header's transactions root."),
-    Check("signatures.carried-limit", "A group of a kind the reader carries has at most 255 signatures."),
+    Check(
+        "signatures.carried-limit",
+        "A group of a kind the reader carries has at most 255 signatures, each by a 20-byte signer.",
+    ),
 )
 
 # Reasons a reader drops a signature from an accepted file, checked in this order for each entry.

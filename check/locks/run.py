@@ -7,6 +7,8 @@ the two signatures of S4N, without the required first member, are rejected; and 
 10 when M <= 10 and position 18 when M = 1, while accepting the set finalize picks instead. The quantum-resistant lock
 rejects more than M signatures, a set without the required first member, and signatures over another transaction. It
 accepts one key's signature twice when the config lists that key twice, which is why a reader refuses such a config.
+It also accepts a signature made for another group of the lock in the same transaction, once the witness holds that
+group's template, which is why a reader refuses a member in two of its groups.
 
     python check/locks/run.py [--debugger PATH] [--rpc URL] [--testnet-rpc URL] <vector folder>...
 
@@ -40,6 +42,7 @@ REJECTED_SETS = {
 SLH_DSA_SETS = {
     "slh-dsa-every-set": {(0, 1, 3): 106, (1, 3): 106},
     "slh-dsa-altered-output": {(0, 2): 107},
+    "slh-dsa-first-R-missing-required": {(1, 2): 106},
     "slh-dsa-member-twice": {(0, 1): 0},
 }
 
@@ -94,6 +97,15 @@ def forced(sheet: dict, group: dict, positions: tuple[int, ...]) -> dict:
     return tx
 
 
+def shared_key(sheet: dict, template: int) -> dict:
+    """The file's transaction with the lock of input 1's group written from the one signature the file has, which is
+    for input 0's group, and with the template of input `template` in its witness."""
+    (entries,) = sheet["signatures"].values()
+    witnesses = [sheet["transaction"]["witnesses"][0], sheet["transaction"]["witnesses"][template]]
+    moved = {**sheet, "signatures": {"moved": entries}, "transaction": {**sheet["transaction"], "witnesses": witnesses}}
+    return forced(moved, {"lock_hash": "moved", "inputs": [1]}, (0,))
+
+
 def _args(sheet: dict, group: dict) -> str:
     op = sheet["transaction"]["inputs"][group["inputs"][0]]["previous_output"]
     return sheet["context"][op["tx_hash"]]["outputs"][int(op["index"], 16)]["lock"]["args"]
@@ -140,6 +152,16 @@ def main(argv: list[str]) -> int:
             controls += 1
             if line != f"Run result: {result}":
                 problems.append(f"control {folder.name} {positions}: {line!r}, not {result}")
+        if folder.name == "slh-dsa-shared-key":
+            sheet = read(folder / "attack.json")
+            # With its own template the group has its own message, and the signature fails. The template isn't fixed by
+            # the transaction, so whoever finishes it can write the signed group's one there.
+            for template, result in ((1, 107), (0, 0)):
+                name = f"control-{folder.name}-{template}"
+                _, line = run(args.debugger, mock(shared_key(sheet, template), sheet, cells), 1, name)
+                controls += 1
+                if line != f"Run result: {result}":
+                    problems.append(f"control {folder.name}, template {template}: {line!r}, not {result}")
         if expected.get("outcome") != "accepted" or "shown" not in expected:
             continue
         sheet = read(folder / ("attack.json" if (folder / "attack.json").exists() else "merged.json"))

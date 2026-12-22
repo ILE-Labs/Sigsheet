@@ -122,16 +122,18 @@ name: the args' first 20 bytes.
 
 A config of the quantum-resistant lock is keyed by 32 bytes, and lists `public_keys` instead of `public_key_hashes`:
 each a parameter byte followed by a public key of that byte's size, in member order. The rules above hold for it with
-the multisig script and the hash of section 6.3: its key MUST be that hash of its script, and a group's args name it
-with all their 32 bytes. The lock accepts a config that lists one key twice, and then takes that key's one signature
-twice (section 6.3), so refusing a repeated member is what stops one person from signing as two.
+the multisig script and the hash of section 6.3: its key MUST be that hash of its script, and MUST be the args, all 32
+bytes, of a group of this lock. The lock accepts a config that lists one key twice, and then takes that key's one
+signature twice (section 6.3), so refusing a repeated member is what stops one person from signing as two. Nor may a
+member be in two groups of this lock in one file (section 6.3).
 
 ### 2.7 `signatures`
 
 Signatures keyed by lock group (the lock script hash) and then by signer (a 20-byte key hash): each a 65-byte
 signature `r || s || recovery id`. Keying by group, not by lock args, keeps apart two groups that share a multisig
-script under two deployments, whose messages differ ([D7][dr-3]; [X3][x3] S10). A group's map MUST NOT be empty. For a
-single-key group the signer is the 20-byte args. Section 7 says how a reader verifies them.
+script under two deployments ([D7][dr-3]; [X3][x3] S10). The two can have the same message, as in S10 and S11, and one
+member's signature is then valid for both; they have the same members and the same rules. A group's map MUST NOT be
+empty. For a single-key group the signer is the 20-byte args. Section 7 says how a reader verifies them.
 
 For the quantum-resistant lock the signer is the member exactly as its config lists it, the parameter byte and the
 public key, and the signature has that byte's size (section 6.3). The two forms never overlap: a key hash is 20 bytes, a
@@ -178,7 +180,7 @@ with a swapped transaction is refused).
 ## 5. Reading a file: the checks
 
 A reader MUST run the checks below in this order, and MUST refuse a file at the first that fails, naming its check id.
-Checks 1-31 run offline, from the file alone; the four `node.*` checks run when a tool creates or sends the transaction
+Checks 1-32 run offline, from the file alone; the four `node.*` checks run when a tool creates or sends the transaction
 (section 10). Signatures are then verified (section 7): a signature that fails is
 dropped and named with a reason id, never a reason to refuse the file. A reader therefore gives one of three outcomes:
 refused (with the check id); accepted with named signatures dropped; accepted. The checks marked "needs a node" can't
@@ -210,14 +212,15 @@ move value if it fails: the transaction fails on chain ([design record 5.2][dr-5
 | 21 | `multisig-configs.values` | Each config has 1 to 255 members, 1 <= M <= N and R <= M. | offline |
 | 22 | `multisig-configs.repeated-key` | No config lists a member twice. | offline |
 | 23 | `multisig-configs.hash` | Each config's key is blake160 of its multisig script, or the quantum-resistant lock's hash of it. | offline |
-| 24 | `multisig-configs.unused` | Each config's key occurs in the lock args of some input. | offline |
+| 24 | `multisig-configs.unused` | Each config's key occurs in the lock args of some input; a 32-byte key is the args of a quantum-resistant group. | offline |
 | 25 | `multisig-configs.missing` | Every multisig group has the config its args name. | offline |
-| 26 | `template.missing` | The first input of every group of a kind version 1 signs has a witness. | offline |
-| 27 | `template.form` | That witness is `0x`, or a three-field WitnessArgs that re-encodes to itself, with no lock, and with an `input_type` or an `output_type`. | offline |
-| 28 | `inclusion-proofs.target` | Each proof's key is the previous transaction of a Nervos DAO withdrawing input. | offline |
-| 29 | `inclusion-proofs.header` | Each proof's block hash is a carried header. | offline |
-| 30 | `inclusion-proofs.verify` | Each proof verifies against that header's transactions root. | offline |
-| 31 | `signatures.carried-limit` | A group of a kind the reader carries has at most 255 signatures. | offline |
+| 26 | `multisig-configs.shared-key` | No member is in two groups of the quantum-resistant lock. | offline |
+| 27 | `template.missing` | The first input of every group of a kind version 1 signs has a witness. | offline |
+| 28 | `template.form` | That witness is `0x`, or a three-field WitnessArgs that re-encodes to itself, with no lock, and with an `input_type` or an `output_type`. | offline |
+| 29 | `inclusion-proofs.target` | Each proof's key is the previous transaction of a Nervos DAO withdrawing input. | offline |
+| 30 | `inclusion-proofs.header` | Each proof's block hash is a carried header. | offline |
+| 31 | `inclusion-proofs.verify` | Each proof verifies against that header's transactions root. | offline |
+| 32 | `signatures.carried-limit` | A group of a kind the reader carries has at most 255 signatures, each by a 20-byte signer. | offline |
 | - | `node.unspent` | Every input is still unspent. | needs a node: Only the chain knows whether an out point has been spent. |
 | - | `node.scripts` | The cell deps resolve and every type script passes. | needs a node: The scripts run against the live cells and their own code. |
 | - | `node.network` | For a `data1` or `data2` lock whose code cell the wallet doesn't know, the inputs are on the wallet's network. | needs a node: The file names no network, and a `data1` or `data2` code hash is the same on every chain. |
@@ -238,7 +241,8 @@ file ([D8][dr-3]):
 | multisig-2024 | `0x765b3ed6ae264b335d07e73ac332bf2c0f38f8d3340ed521cb447b4c42dd5f09` | `type` | testnet ([CCC L66-L82][ccc-testnet]) |
 | multisig-v2 | `0x36c971b8d41fbd94aabca77dc75e826729ac98447b46f91e00796155dddb0d29` | `data1` | mainnet and testnet ([CCC L83-L99][ccc-mainnet]) |
 | multisig-slh-dsa | `0x302d35982f865ebcbedb9a9360e40530ed32adb8e10b42fbbe70d8312ff7cedf` | `type` | mainnet ([the lock's README L51-L71][qr-readme]) |
-| multisig-slh-dsa | `0x147ecbb5c5127d982ee1362d2c2bb4267803da2eb006d150e88af6caaa0a7eaf` | `data2` | testnet ([the lock's README L51-L71][qr-readme]) |
+| multisig-slh-dsa | `0x49417a0ed39196e8d90d0088ca98bf6b881966ba1c2ea12160ca42141787565e` | `data1`, `data2` | the mainnet program by its data hash ([deployment record L34][qr-info]; section 6.3) |
+| multisig-slh-dsa | `0x147ecbb5c5127d982ee1362d2c2bb4267803da2eb006d150e88af6caaa0a7eaf` | `data1`, `data2` | testnet ([the lock's README L51-L71][qr-readme]) |
 
 The genesis multisig binary is from the system scripts' v0.5 code, the 2024 deployment's from commit `9341664`, v2's
 the current file ([design record][dr-3], D8). On a development chain the 2024 binary may sit under the chain's own type
@@ -287,9 +291,17 @@ Kind `multisig-slh-dsa` is `c-sphincs-all-in-one-lock`, a multisig lock whose me
 - **mainnet:** `0x4598d00df2f3dc8bc40eee38689a539c94f6cc3720b7a2a6746736daa60f500a`, index `0x0`;
 - **testnet:** `0x631d9a6049fb1fc3790e89d9daf35abe535b5e754cd8c3404319319710f0b106`, index `0x0`.
 
+On mainnet the code hash is a type ID, so the owners of the code cell, today three of five keys
+([deployment record][qr-owners]), can replace the program or remove it. A file names the code cell it was made with, so
+after a replacement it can't be sent: make it again, and sign again. A lock can also name the same program by its data
+hash, the hash of that cell's data, with hash type `data1` or `data2`, as the testnet locks do. It then keeps that
+program whatever the owners do; if no live cell holds it, anyone can publish it again.
+
 Checking this lock's signatures takes SLH-DSA code that no other kind needs, so a reader MAY leave the lock out. It
-MUST then refuse every file with a config of this lock (`schema.multisig-configs`), as a form it doesn't read. It never
-keeps, counts or shows a signature of this lock that it hasn't verified.
+MUST then refuse every file with a config of this lock (`schema.multisig-configs`) or a signature of its form
+(`schema.signatures`), as forms it doesn't read. It still recognizes the lock by section 6.1, so it also refuses an
+input under it without its config (`multisig-configs.missing`), rather than carry it. It never keeps, counts or shows a
+signature of this lock that it hasn't verified.
 
 **The parameter byte** says which SLH-DSA parameter set a member's key is for, and so the size of its public key and of
 its signatures. It is the lock's parameter ID, 48 to 59, shifted left by one bit ([`lib.rs` L33-L58][qr-ids]). Its
@@ -324,6 +336,13 @@ the transaction, the other lock groups' too. With `u32le(n)` for n as 4 little-e
 where f is the field's Molecule `BytesOpt`: no bytes when it is absent, as both are in the template `0x`, and
 `u32le(n)` and its n bytes when it is present. The lock itself isn't covered, and no zeros stand in for it.
 
+**One key, one group.** The message says which transaction it is for, not which group. The group's own part of it is
+its witnesses, and whoever finishes the transaction writes those. So when two groups of this lock in one transaction
+list the same key, a signature that key's owner makes for one of them can be used for the other, even if the file gives
+the two different templates and so different messages. A reader MUST refuse a file in which a member is in two groups of
+this lock (`multisig-configs.shared-key`). A copy of the lock under a code hash the reader doesn't know is a lock it
+carries: there the reader can't see the shared key.
+
 **A signature** is a pure SLH-DSA signature with an empty context: the bytes signed are `0x0000` and the message
 ([L413-L421][qr-context]; [FIPS 205][fips205], algorithms 22 and 24). A reader verifies it with the parameter set and
 the public key its signer names.
@@ -357,8 +376,8 @@ deployments). Signatures beyond M MUST be kept until finalizing.
 A signature of the quantum-resistant lock is verified as section 6.3 says, never recovered or normalized: a reader MUST
 keep it unchanged.
 
-A group of a carried kind keeps its entries unchanged and unverified, at most 255 of them (`signatures.carried-limit`);
-an entry under a lock hash that is no group of the transaction is dropped.
+A group of a carried kind keeps its entries unchanged and unverified, at most 255 of them, each by a 20-byte signer
+(`signatures.carried-limit`); an entry under a lock hash that is no group of the transaction is dropped.
 
 ## 8. Merge, ready and finalize
 
@@ -492,6 +511,11 @@ witness templates, the creator:
 - writes the canonical file with empty `signatures`, and MAY sign it before passing it on ([D14][dr-3]; the methods
   and their results: [the RPC types][rpc-types]).
 
+The fee is part of what is signed, so it MUST cover the transaction as it will be finished, with every group's M
+signatures. For the quantum-resistant lock that is 8 to 50 kB for each (section 6.3): a node refuses a fee below its
+minimum rate, 1,000 shannons per 1,000 bytes unless its owner changed it ([`ckb.toml` L212][ckb-min-fee]), and then
+every member has to sign again.
+
 ### 10.2 Sending
 
 Sending submits the final transaction to a node, which checks what no file can: that the inputs are still unspent
@@ -514,7 +538,8 @@ email) and anyone merges the copies (section 8.1). There is no collector role. A
 ### 11.2 Each wallet signs with its own signer
 
 Each tool signs with its own signer and key storage, and adds the signature under its group and signer ([D15][dr-3];
-[X6][x6] section 1). A tool that doesn't sign a kind passes the file on unchanged.
+[X6][x6] section 1). A tool that doesn't sign a kind passes the file on unchanged, if it reads the file: one that leaves
+out the quantum-resistant lock refuses the lock's files (section 6.3).
 
 ### 11.3 Hardware wallets
 
@@ -559,6 +584,7 @@ covers the input cells too (section 6.3); a reader checks them the same way for 
 | One out point listed twice | Refused | `transaction.duplicate-input` | [XRT-2][xrt2] L3 |
 | A template with a fourth field | Refused | `template.form` | [XRT-2][xrt2] L2 |
 | One key listed twice in a quantum-resistant config, to sign as two members | Refused, though the lock accepts it | `multisig-configs.repeated-key` | vector `slh-dsa-member-twice`: the deployed lock took one signature twice |
+| A signature made for one quantum-resistant group, used for another group in the same transaction that lists the same key | A member is in at most one of the lock's groups in a file | `multisig-configs.shared-key` | vector `slh-dsa-shared-key`: the deployed lock took one signature for both groups, though their templates differed |
 | A quantum-resistant signature of another size, or filed under the same key with another parameter byte | The signer's parameter byte fixes both sizes, and is part of the member | `schema.signatures`, `drop.not-member` | vectors `slh-dsa-wrong-signature-size`, `slh-dsa-wrong-key-type` |
 | A since the lock will reject | The since warning follows each deployment's rule | section 9.1 | [XRT-3][xrt3] part C |
 | A type script hiding in "change" | "Back to an input's lock" only with no type and no data | section 9.1 | rule |
@@ -651,6 +677,7 @@ Every id a reader reports, and where this text states it. The test vectors name 
 | `multisig-configs.hash` | reader check, offline | 2.6 |
 | `multisig-configs.unused` | reader check, offline | 2.6 |
 | `multisig-configs.missing` | reader check, offline | 2.6 |
+| `multisig-configs.shared-key` | reader check, offline | 6.3 |
 | `template.missing` | reader check, offline | 4 |
 | `template.form` | reader check, offline | 4 |
 | `inclusion-proofs.target` | reader check, offline | 2.5 |
@@ -782,6 +809,7 @@ Every id a reader reports, and where this text states it. The test vectors name 
 [secp-recover]: https://github.com/nervosnetwork/secp256k1/blob/3ffde18a060aaf4df5b81e7d88355f1e99874650/src/modules/recovery/main_impl.h#L38-L121
 [schema]: https://github.com/nervosnetwork/ckb/blob/2592ddf0502cd4adfe886db893cccc866db3c60f/util/gen-types/schemas/blockchain.mol#L1-L118
 [rpc-types]: https://github.com/nervosnetwork/ckb/blob/2592ddf0502cd4adfe886db893cccc866db3c60f/rpc/README.md
+[ckb-min-fee]: https://github.com/nervosnetwork/ckb/blob/2592ddf0502cd4adfe886db893cccc866db3c60f/resource/ckb.toml#L212
 [rpc-celloutput]: https://github.com/nervosnetwork/ckb/blob/2592ddf0502cd4adfe886db893cccc866db3c60f/rpc/README.md#L5876-L5895
 [rpc-header]: https://github.com/nervosnetwork/ckb/blob/2592ddf0502cd4adfe886db893cccc866db3c60f/rpc/README.md#L6356-L6419
 [rpc-proof]: https://github.com/nervosnetwork/ckb/blob/2592ddf0502cd4adfe886db893cccc866db3c60f/rpc/README.md#L7589
@@ -800,6 +828,8 @@ Every id a reader reports, and where this text states it. The test vectors name 
 [qr-witness]: https://github.com/nervosnetwork/quantum-resistant-lock-script/blob/a4c988a3ca2165581469b440f99aa4c8835abe35/contracts/c-sphincs-all-in-one-lock/utils/witness_args_lazy_utils.h#L102-L106
 [qr-ids]: https://github.com/nervosnetwork/quantum-resistant-lock-script/blob/a4c988a3ca2165581469b440f99aa4c8835abe35/crates/ckb-fips205-utils/src/lib.rs#L33-L58
 [qr-readme]: https://github.com/nervosnetwork/quantum-resistant-lock-script/blob/a4c988a3ca2165581469b440f99aa4c8835abe35/README.md#L51-L71
+[qr-owners]: https://github.com/nervosnetwork/quantum-resistant-lock-script/blob/a4c988a3ca2165581469b440f99aa4c8835abe35/deployment/mainnet/README.md#L23-L24
+[qr-info]: https://github.com/nervosnetwork/quantum-resistant-lock-script/blob/a4c988a3ca2165581469b440f99aa4c8835abe35/deployment/mainnet/info.json#L34
 [fips205]: https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf
 [cobuild-schema]: https://github.com/cryptape/ckb-transaction-cobuild-poc/blob/e29514f9b1206b40f2bbc7b97e86c6f35373b0b0/schemas/basic.mol#L7-L50
 [cobuild-multisig]: https://github.com/cryptape/ckb-multisig-cobuild-poc/blob/84bdc99ad5e62f8e7a90a30e4d8bcdc1a53b468a/src/lib/multisig-lock-action.js#L15-L45

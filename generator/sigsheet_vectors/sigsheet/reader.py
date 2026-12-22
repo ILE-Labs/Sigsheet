@@ -139,14 +139,23 @@ def _configs(sheet: Sheet, spent, groups) -> None:
     for key, c in sheet.multisig_configs.items():
         _refuse_unless(c.key() == key, "multisig-configs.hash", f"config 0x{key.hex()} doesn't hash to its key")
     args = [output.lock.args for output, _ in spent]
+    named = {lock.args for lock, kind, _ in groups.values() if kind == scripts.MULTISIG_SLH_DSA}
     for key in sheet.multisig_configs:
-        _refuse_unless(
-            any(key in a for a in args), "multisig-configs.unused", f"config 0x{key.hex()} is in no input's lock args"
-        )
+        # Only the quantum-resistant lock has 32-byte keys; no kind the reader carries has a use for its configs.
+        ok = key in named if len(key) == 32 else any(key in a for a in args)
+        _refuse_unless(ok, "multisig-configs.unused", f"config 0x{key.hex()} is in no input's lock args")
     for lock, kind, _ in groups.values():
         if kind in scripts.MULTISIG_KINDS:
             ok = scripts.config_key(kind, lock.args) in sheet.multisig_configs
             _refuse_unless(ok, "multisig-configs.missing", f"no config for multisig args 0x{lock.args.hex()}")
+    # This lock's message doesn't name the group, so a signature for one group is valid for another that lists its key.
+    seen: set[bytes] = set()
+    for lock, kind, _ in groups.values():
+        if kind == scripts.MULTISIG_SLH_DSA:
+            members = sheet.multisig_configs[scripts.config_key(kind, lock.args)].members
+            ok = seen.isdisjoint(members)
+            _refuse_unless(ok, "multisig-configs.shared-key", f"a member of 0x{lock.args.hex()} is in another group")
+            seen.update(members)
 
 
 def _templates(sheet: Sheet, groups) -> None:
@@ -202,6 +211,7 @@ def check(sheet: Sheet, development_chain: bool = False) -> Accepted:
     for h, entries in sheet.signatures.items():
         g = groups.get(h)
         if g is not None and g.kind is None:
-            ok = len(entries) <= CARRIED_LIMIT
-            _refuse_unless(ok, "signatures.carried-limit", f"{len(entries)} entries in carried group 0x{h.hex()}")
+            ok = len(entries) <= CARRIED_LIMIT and all(len(signer) == 20 for signer in entries)
+            detail = f"{len(entries)} entries in carried group 0x{h.hex()}, or one by a signer that isn't 20 bytes"
+            _refuse_unless(ok, "signatures.carried-limit", detail)
     return Accepted(sheet, groups, spent, unsigned_id(sheet), development_chain)

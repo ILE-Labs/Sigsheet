@@ -63,7 +63,10 @@ chain's alone. A reader running the vectors whose `chain` is `devnet` accepts th
 deployment; S2 needs it.
 
 A reader that leaves the quantum-resistant lock out (section 6.3 of the specification) must refuse every `slh-dsa-*`
-vector with `schema.multisig-configs`.
+vector: `slh-dsa-signature-in-a-carried-group` with `schema.signatures`, and the others with `schema.multisig-configs`.
+
+The signatures of that lock here are of three parameter sets, `0x62`, `0x66` and `0x6e`. SHA2 and SHAKE sets of one size
+look the same, so a reader needs its own tests of the other nine.
 
 ## Where each vector's inputs come from
 
@@ -74,8 +77,8 @@ vector with `schema.multisig-configs`.
 | `dao-*` | Recorded on the same chain: the committed two-deposit Nervos DAO withdrawal and the node's answers for it (its two previous transactions, four headers and two transaction proofs); the research branch's `experiments/XRTb/results/dao-flow.json` records the same proofs and the node's fees. `dao-cut-output` is the never-committed variant with its output cut to the deposits, unsigned. `dao-proof-block-changed` has one proof's block hash changed to its deposit block's |
 | `creation-c1` | Recorded on the same chain: a transaction created by ckb-cli and committed (the research branch's `experiments/XRT/results/creation.json`, flow C1), with the node's answer for its previous transaction |
 | `slh-dsa-2of3-testnet` | Testnet transaction `0x2ad412bf6b4f28f767334b99e771193f1872c6c10e7545c5a47f28c243d1a254`, a 2-of-3 payment from the quantum-resistant lock, and its previous transaction, read from a testnet node. The two signatures are the ones in its witness; `recorded` holds the message its signers' wallet computed |
-| `unknown-lock-partial`, `omnilock-multisig-carried`, `genesis-*`, `slh-dsa-every-set` | Synthetic: signatures and key hashes made once with keys made in memory and dropped (`generator/sigsheet_vectors/author.py`). The carried lock's code hash is ckbhash of the text "Sigsheet test vectors: a lock that version 1 doesn't sign", which no deployment has; the Omnilock code hash is mainnet's |
-| `attacks/*` | Each changes a recorded or synthetic base; `single-key-args-32`, `token-consumed` and `slh-dsa-member-twice` are synthetic files. Random bytes and new signatures were made once, with the synthetic cases; `slh-dsa-second-signature` adds another signature that one signer's wallet made over the same testnet payment |
+| `unknown-lock-partial`, `omnilock-multisig-carried`, `genesis-*`, `slh-dsa-every-set`, `slh-dsa-two-groups`, `slh-dsa-first-R-missing-required` | Synthetic: signatures and key hashes made once with keys made in memory and dropped (`generator/sigsheet_vectors/author.py`). The carried lock's code hash is ckbhash of the text "Sigsheet test vectors: a lock that version 1 doesn't sign", which no deployment has; the Omnilock code hash is mainnet's |
+| `attacks/*` | Each changes a recorded or synthetic base; `single-key-args-32`, `token-consumed`, `slh-dsa-member-twice` and `slh-dsa-shared-key` are synthetic files. Random bytes and new signatures were made once, with the synthetic cases; `slh-dsa-second-signature` adds another signature that one signer's wallet made over the same testnet payment |
 | R1 | Mainnet transaction `0x4396de69818bd88b7fce64797ccec25d1294912d56846432f29fd192120992ee`, replayed from fiber-scripts PR #34's deploy file at commit `026027f54f6a90cb48d8cc184b230e2018bb8611` and its four signature comments |
 | R2 | Mainnet transaction `0x63a7f3a52fc91c52939186ca9c1064238ccdfe498d3398f25707537f591bbaa4`, a genesis 2-of-3 payment, and its previous transaction |
 

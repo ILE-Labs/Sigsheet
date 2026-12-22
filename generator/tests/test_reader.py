@@ -4,7 +4,7 @@ import copy
 import pathlib
 import unittest
 
-from sigsheet_vectors.ckb import molecule, rpc_json
+from sigsheet_vectors.ckb import molecule, rpc_json, scripts
 from sigsheet_vectors.sigsheet import canonical, check_ids, reader
 
 ROOT = pathlib.Path(__file__).resolve().parents[2] / "vectors"
@@ -172,6 +172,41 @@ class ReaderChecksTest(unittest.TestCase):
         self.refuses("schema.multisig-configs", lambda v: v["multisig_configs"].update({args + "00": small}), "slh")
         self.assertEqual(refusal(value("attacks/slh-dsa-member-twice/attack.json")), "multisig-configs.repeated-key")
 
+    def test_no_member_in_two_groups_of_the_quantum_resistant_lock(self):
+        v = value("attacks/slh-dsa-shared-key/attack.json")
+        self.assertEqual(refusal(v), "multisig-configs.shared-key")
+        # The two messages differ, so comparing them isn't enough.
+        self.assertEqual(len(set(v["transaction"]["witnesses"])), 2)
+        self.assertIsNone(refusal(value("cases/slh-dsa-two-groups/merged.json")))
+
+        def same_config_on_the_other_network(v):
+            (prev,) = v["context"]
+            outputs = v["context"][prev]["outputs"]
+            outputs.append(copy.deepcopy(outputs[0]))
+            v["context"][prev]["outputs_data"].append("0x")
+            mainnet = rpc_json.fmt_bytes(scripts.SLH_DSA_MAINNET_CODE_HASH)
+            outputs[-1]["lock"].update(code_hash=mainnet, hash_type="type")
+            tx = v["transaction"]
+            point = {"tx_hash": prev, "index": hex(len(outputs) - 1)}
+            tx["inputs"].insert(0, {"since": "0x0", "previous_output": point})
+            tx["witnesses"].insert(0, "0x")
+            return rekey(v, prev)
+
+        self.refuses("multisig-configs.shared-key", same_config_on_the_other_network, "slh")
+
+    def test_the_quantum_resistant_locks_configs_are_only_for_its_groups(self):
+        """A config of public keys whose key is in the args of a lock the reader carries, at any offset."""
+        (args,) = self.slh["multisig_configs"]
+
+        def named_by_a_carried_lock(v):
+            (prev,) = v["context"]
+            out = v["context"][prev]["outputs"][0]
+            out["lock"] = {"code_hash": "0x" + "77" * 32, "hash_type": "data1", "args": args + "00"}
+            v["signatures"] = {}
+            return rekey(v, prev)
+
+        self.refuses("multisig-configs.unused", named_by_a_carried_lock, "slh")
+
     def test_the_quantum_resistant_locks_signature_sizes(self):
         ((_, entries),) = self.slh["signatures"].items()
         signer, sig = next(iter(entries.items()))
@@ -222,6 +257,8 @@ class ReaderChecksTest(unittest.TestCase):
         self.assertEqual(refusal(v), "signatures.carried-limit")
         v["signatures"][group] = {f"0x{i:040x}": "0x" + "00" * 65 for i in range(255)}
         self.assertIsNone(refusal(v))
+        v["signatures"][group] = {"0x62" + "11" * 32: "0x" + "00" * 7856}
+        self.assertEqual(refusal(v), "signatures.carried-limit")
 
     def test_the_first_failing_check_in_order_is_reported(self):
         def two_faults(v):

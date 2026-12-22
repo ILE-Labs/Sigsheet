@@ -53,6 +53,8 @@ CASES = (
     Case("genesis-n20-m1-18-not-ready", "XRT-1"),
     Case("slh-dsa-2of3-testnet", "a testnet payment"),
     Case("slh-dsa-every-set", "the quantum-resistant lock's rules"),
+    Case("slh-dsa-two-groups", "the quantum-resistant lock's rules"),
+    Case("slh-dsa-first-R-missing-required", "the quantum-resistant lock's rules"),
 )
 
 
