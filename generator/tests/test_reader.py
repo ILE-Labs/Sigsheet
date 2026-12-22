@@ -117,6 +117,23 @@ class ReaderChecksTest(unittest.TestCase):
         self.refuses("headers.missing", lambda v: v["headers"].pop(next(iter(v["headers"]))), "dao")
         self.refuses("headers.unused", lambda v: v["headers"].update(dict([next(iter(self.dao["headers"].items()))])))
 
+    def test_the_quantum_resistant_locks_hash_types(self):
+        self.assertEqual(refusal(value("attacks/slh-dsa-under-data1/attack.json")), "lock.hash-type")
+        (prev,) = self.slh["context"]
+        good = {(k, t) for k, t in scripts.LOCK_KINDS if k in scripts.SLH_DSA_CODE_HASHES}
+        self.assertEqual(len(good), 3)
+        for code_hash in scripts.SLH_DSA_CODE_HASHES:
+            for hash_type in ("data", "type", "data1", "data2"):
+
+                def rename(v, code_hash=code_hash, hash_type=hash_type):
+                    lock = v["context"][prev]["outputs"][0]["lock"]
+                    lock.update(code_hash=rpc_json.fmt_bytes(code_hash), hash_type=hash_type)
+                    v["signatures"] = {}
+                    return rekey(v, prev)
+
+                want = None if (code_hash, hash_type) in good else "lock.hash-type"
+                self.assertEqual(refusal(rename(copy.deepcopy(self.slh))), want)
+
     def test_lock_args(self):
         self.assertEqual(refusal(value("attacks/single-key-args-32/attack.json")), "lock.single-key-args")
 

@@ -32,6 +32,7 @@ SLH_DSA_MAINNET_CODE_HASH = _h("302d35982f865ebcbedb9a9360e40530ed32adb8e10b42fb
 SLH_DSA_TESTNET_CODE_HASH = _h("147ecbb5c5127d982ee1362d2c2bb4267803da2eb006d150e88af6caaa0a7eaf")
 # The mainnet program's own hash: a lock that names it by this one keeps it when the owners of the cell replace it.
 SLH_DSA_MAINNET_DATA_HASH = _h("49417a0ed39196e8d90d0088ca98bf6b881966ba1c2ea12160ca42141787565e")
+SLH_DSA_CODE_HASHES = (SLH_DSA_MAINNET_CODE_HASH, SLH_DSA_TESTNET_CODE_HASH, SLH_DSA_MAINNET_DATA_HASH)
 
 # (code hash, hash type) -> kind, for mainnet and testnet. The single-key and genesis locks have the same code hash
 # on both; the 2024 deployment has one per network; v2's `data1` code hash is its binary's hash.
@@ -42,9 +43,7 @@ LOCK_KINDS = {
     (_h("765b3ed6ae264b335d07e73ac332bf2c0f38f8d3340ed521cb447b4c42dd5f09"), "type"): MULTISIG_2024,
     (V2_CODE_HASH, "data1"): MULTISIG_V2,
     (SLH_DSA_MAINNET_CODE_HASH, "type"): MULTISIG_SLH_DSA,
-    (SLH_DSA_MAINNET_DATA_HASH, "data1"): MULTISIG_SLH_DSA,
     (SLH_DSA_MAINNET_DATA_HASH, "data2"): MULTISIG_SLH_DSA,
-    (SLH_DSA_TESTNET_CODE_HASH, "data1"): MULTISIG_SLH_DSA,
     (SLH_DSA_TESTNET_CODE_HASH, "data2"): MULTISIG_SLH_DSA,
 }
 

@@ -8,7 +8,8 @@ the two signatures of S4N, without the required first member, are rejected; and 
 rejects more than M signatures, a set without the required first member, and signatures over another transaction. It
 accepts one key's signature twice when the config lists that key twice, which is why a reader refuses such a config.
 It also accepts a signature made for another group of the lock in the same transaction, once the witness holds that
-group's template, which is why a reader refuses a member in two of its groups.
+group's template, which is why a reader refuses a member in two of its groups. Named with `data1`, it can't run for
+members of two parameter sets, though both signed.
 
     python check/locks/run.py [--debugger PATH] [--rpc URL] [--testnet-rpc URL] <vector folder>...
 
@@ -162,6 +163,15 @@ def main(argv: list[str]) -> int:
                 controls += 1
                 if line != f"Run result: {result}":
                     problems.append(f"control {folder.name}, template {template}: {line!r}, not {result}")
+        if folder.name == "slh-dsa-under-data1":
+            sheet = read(folder / "attack.json")
+            ((h, _),) = sheet["signatures"].items()
+            tx = forced(sheet, {"lock_hash": h, "inputs": [0]}, (0, 1))
+            _, line = run(args.debugger, mock(tx, sheet, cells), 0, f"control-{folder.name}")
+            controls += 1
+            # The lock calls `pipe` (2604) to talk to the programs it starts; version 1 of the VM doesn't have it.
+            if "2604" not in line:
+                problems.append(f"control {folder.name}: {line!r}, not the missing syscall")
         if expected.get("outcome") != "accepted" or "shown" not in expected:
             continue
         sheet = read(folder / ("attack.json" if (folder / "attack.json").exists() else "merged.json"))

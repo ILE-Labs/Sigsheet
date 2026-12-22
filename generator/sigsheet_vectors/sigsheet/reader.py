@@ -118,6 +118,9 @@ def _groups(spent, development_chain: bool) -> dict[bytes, tuple[Script, str | N
             groups[h] = (output.lock, scripts.lock_kind(output.lock, development_chain), [])
         groups[h][2].append(i)
     for lock, kind, _ in groups.values():
+        if kind is None:
+            ok = lock.code_hash not in scripts.SLH_DSA_CODE_HASHES
+            _refuse_unless(ok, "lock.hash-type", f"the quantum-resistant lock with hash type {lock.hash_type}")
         if kind == scripts.SINGLE_KEY:
             _refuse_unless(len(lock.args) == 20, "lock.single-key-args", f"single-key args of {len(lock.args)} bytes")
         if kind in scripts.MULTISIG_KINDS:

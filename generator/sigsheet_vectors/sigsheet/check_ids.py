@@ -49,6 +49,7 @@ READER_CHECKS = (
     Check("headers.hash", "Every header hashes to its key."),
     Check("headers.missing", "Every header dep has its header."),
     Check("headers.unused", "Every header is a header dep."),
+    Check("lock.hash-type", "The quantum-resistant lock's code hashes have the hash type of section 6.1."),
     Check("lock.single-key-args", "A single-key lock's args are 20 bytes."),
     Check("lock.multisig-args", "A multisig lock's args are 20 or 28 bytes; the quantum-resistant lock's are 32."),
     Check("multisig-configs.values", "Each config has 1 to 255 members, 1 <= M <= N and R <= M."),

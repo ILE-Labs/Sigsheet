@@ -55,6 +55,7 @@ ATTACKS = (
     Attack("slh-dsa-second-signature", "accepted", (), False, merge="base"),
     Attack("slh-dsa-member-twice", "multisig-configs.repeated-key"),
     Attack("slh-dsa-shared-key", "multisig-configs.shared-key"),
+    Attack("slh-dsa-under-data1", "lock.hash-type"),
     Attack("slh-dsa-signature-in-a-carried-group", "signatures.carried-limit", merge="signatures.carried-limit"),
 )
 

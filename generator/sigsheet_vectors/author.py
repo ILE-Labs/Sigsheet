@@ -260,6 +260,24 @@ def slh_dsa_two_groups() -> dict:
     return inp
 
 
+def slh_dsa_under_data1() -> dict:
+    """A 2-of-2 group of the quantum-resistant lock that names its program with `data1`. The members' keys are of two
+    parameter sets: the lock starts a program for each, which that version of the VM can't, so nobody can spend it."""
+    keys = [SlhDsaKey(0x62), SlhDsaKey(0x60)]
+    lock, cfg = _slh_dsa_lock(keys, 0, 2, by_data_hash=True)
+    payee = _script(scripts.SINGLE_KEY_CODE_HASH, "type", Key().hash)
+    lock["hash_type"] = "data1"
+    inp = _synthetic([(_cell(1000 * CKB, lock), "0x")], [_cell(1000 * CKB - 100_000, payee)], [SLH_DSA_DEPS], [cfg])
+    sheet = sheet_from_input(inp)
+    ((prev),) = sheet.context.values()
+    group = reader.Group(b"", prev.outputs[0].lock, scripts.MULTISIG_SLH_DSA, (0,), cfg)
+    msg = message(reader.Accepted(sheet, {}, ((prev.outputs[0], b""),), b"", False), group)
+    inp["signatures"] = [
+        {"group": lock_hash(lock), "signer": fmt_bytes(k.signer), "signature": fmt_bytes(k.sign(msg))} for k in keys
+    ]
+    return inp
+
+
 def slh_dsa_first_r_missing_required() -> dict:
     """A 2-of-3 group of the quantum-resistant lock whose first member is required; only the other two signed."""
     keys = [SlhDsaKey(0x62) for _ in range(3)]
@@ -328,6 +346,7 @@ def slh_dsa_attack_inputs() -> dict[str, dict]:
         ),
         "slh-dsa-member-twice": {**slh_dsa_member_twice(), "base": None, "source": f"{source}; {SYNTHETIC}"},
         "slh-dsa-shared-key": {**slh_dsa_shared_key(), "base": None, "source": f"{source}; {SYNTHETIC}"},
+        "slh-dsa-under-data1": {**slh_dsa_under_data1(), "base": None, "source": f"{source}; {SYNTHETIC}"},
         "slh-dsa-signature-in-a-carried-group": _base(
             "unknown-lock-partial",
             "file",

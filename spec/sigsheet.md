@@ -180,7 +180,7 @@ with a swapped transaction is refused).
 ## 5. Reading a file: the checks
 
 A reader MUST run the checks below in this order, and MUST refuse a file at the first that fails, naming its check id.
-Checks 1-32 run offline, from the file alone; the four `node.*` checks run when a tool creates or sends the transaction
+Checks 1-33 run offline, from the file alone; the four `node.*` checks run when a tool creates or sends the transaction
 (section 10). Signatures are then verified (section 7): a signature that fails is
 dropped and named with a reason id, never a reason to refuse the file. A reader therefore gives one of three outcomes:
 refused (with the check id); accepted with named signatures dropped; accepted. The checks marked "needs a node" can't
@@ -207,20 +207,21 @@ move value if it fails: the transaction fails on chain ([design record 5.2][dr-5
 | 16 | `headers.hash` | Every header hashes to its key. | offline |
 | 17 | `headers.missing` | Every header dep has its header. | offline |
 | 18 | `headers.unused` | Every header is a header dep. | offline |
-| 19 | `lock.single-key-args` | A single-key lock's args are 20 bytes. | offline |
-| 20 | `lock.multisig-args` | A multisig lock's args are 20 or 28 bytes; the quantum-resistant lock's are 32. | offline |
-| 21 | `multisig-configs.values` | Each config has 1 to 255 members, 1 <= M <= N and R <= M. | offline |
-| 22 | `multisig-configs.repeated-key` | No config lists a member twice. | offline |
-| 23 | `multisig-configs.hash` | Each config's key is blake160 of its multisig script, or the quantum-resistant lock's hash of it. | offline |
-| 24 | `multisig-configs.unused` | Each config's key occurs in the lock args of some input; a 32-byte key is the args of a quantum-resistant group. | offline |
-| 25 | `multisig-configs.missing` | Every multisig group has the config its args name. | offline |
-| 26 | `multisig-configs.shared-key` | No member is in two groups of the quantum-resistant lock. | offline |
-| 27 | `template.missing` | The first input of every group of a kind version 1 signs has a witness. | offline |
-| 28 | `template.form` | That witness is `0x`, or a three-field WitnessArgs that re-encodes to itself, with no lock, and with an `input_type` or an `output_type`. | offline |
-| 29 | `inclusion-proofs.target` | Each proof's key is the previous transaction of a Nervos DAO withdrawing input. | offline |
-| 30 | `inclusion-proofs.header` | Each proof's block hash is a carried header. | offline |
-| 31 | `inclusion-proofs.verify` | Each proof verifies against that header's transactions root. | offline |
-| 32 | `signatures.carried-limit` | A group of a kind the reader carries has at most 255 signatures, each by a 20-byte signer. | offline |
+| 19 | `lock.hash-type` | The quantum-resistant lock's code hashes have the hash type of section 6.1. | offline |
+| 20 | `lock.single-key-args` | A single-key lock's args are 20 bytes. | offline |
+| 21 | `lock.multisig-args` | A multisig lock's args are 20 or 28 bytes; the quantum-resistant lock's are 32. | offline |
+| 22 | `multisig-configs.values` | Each config has 1 to 255 members, 1 <= M <= N and R <= M. | offline |
+| 23 | `multisig-configs.repeated-key` | No config lists a member twice. | offline |
+| 24 | `multisig-configs.hash` | Each config's key is blake160 of its multisig script, or the quantum-resistant lock's hash of it. | offline |
+| 25 | `multisig-configs.unused` | Each config's key occurs in the lock args of some input; a 32-byte key is the args of a quantum-resistant group. | offline |
+| 26 | `multisig-configs.missing` | Every multisig group has the config its args name. | offline |
+| 27 | `multisig-configs.shared-key` | No member is in two groups of the quantum-resistant lock. | offline |
+| 28 | `template.missing` | The first input of every group of a kind version 1 signs has a witness. | offline |
+| 29 | `template.form` | That witness is `0x`, or a three-field WitnessArgs that re-encodes to itself, with no lock, and with an `input_type` or an `output_type`. | offline |
+| 30 | `inclusion-proofs.target` | Each proof's key is the previous transaction of a Nervos DAO withdrawing input. | offline |
+| 31 | `inclusion-proofs.header` | Each proof's block hash is a carried header. | offline |
+| 32 | `inclusion-proofs.verify` | Each proof verifies against that header's transactions root. | offline |
+| 33 | `signatures.carried-limit` | A group of a kind the reader carries has at most 255 signatures, each by a 20-byte signer. | offline |
 | - | `node.unspent` | Every input is still unspent. | needs a node: Only the chain knows whether an out point has been spent. |
 | - | `node.scripts` | The cell deps resolve and every type script passes. | needs a node: The scripts run against the live cells and their own code. |
 | - | `node.network` | For a `data1` or `data2` lock whose code cell the wallet doesn't know, the inputs are on the wallet's network. | needs a node: The file names no network, and a `data1` or `data2` code hash is the same on every chain. |
@@ -241,13 +242,20 @@ file ([D8][dr-3]):
 | multisig-2024 | `0x765b3ed6ae264b335d07e73ac332bf2c0f38f8d3340ed521cb447b4c42dd5f09` | `type` | testnet ([CCC L66-L82][ccc-testnet]) |
 | multisig-v2 | `0x36c971b8d41fbd94aabca77dc75e826729ac98447b46f91e00796155dddb0d29` | `data1` | mainnet and testnet ([CCC L83-L99][ccc-mainnet]) |
 | multisig-slh-dsa | `0x302d35982f865ebcbedb9a9360e40530ed32adb8e10b42fbbe70d8312ff7cedf` | `type` | mainnet ([the lock's README L51-L71][qr-readme]) |
-| multisig-slh-dsa | `0x49417a0ed39196e8d90d0088ca98bf6b881966ba1c2ea12160ca42141787565e` | `data1`, `data2` | the mainnet program by its data hash ([deployment record L34][qr-info]; section 6.3) |
-| multisig-slh-dsa | `0x147ecbb5c5127d982ee1362d2c2bb4267803da2eb006d150e88af6caaa0a7eaf` | `data1`, `data2` | testnet ([the lock's README L51-L71][qr-readme]) |
+| multisig-slh-dsa | `0x49417a0ed39196e8d90d0088ca98bf6b881966ba1c2ea12160ca42141787565e` | `data2` | the mainnet program by its data hash ([deployment record L34][qr-info]; section 6.3) |
+| multisig-slh-dsa | `0x147ecbb5c5127d982ee1362d2c2bb4267803da2eb006d150e88af6caaa0a7eaf` | `data2` | testnet ([the lock's README L51-L71][qr-readme]) |
 
 The genesis multisig binary is from the system scripts' v0.5 code, the 2024 deployment's from commit `9341664`, v2's
 the current file ([design record][dr-3], D8). On a development chain the 2024 binary may sit under the chain's own type
 id, with another code hash; a reader MAY accept such a chain's code hashes as configuration, never as a field of the
 file (the vectors list theirs).
+
+A reader MUST refuse an input whose lock has one of the quantum-resistant lock's three code hashes with any other hash
+type (`lock.hash-type`). Under `data1` its programs run in version 1 of the VM, where the lock can't start one program
+from another ([L285-L370][qr-spawn]): a group whose members have keys of more than one parameter set can then never be
+spent, whoever signs (vector `slh-dsa-under-data1`). Under `data` they don't run, and the rest name no program. Carrying
+such an input as an unknown lock isn't enough: a `data1` group with keys of one set can be spent, also with a signature
+that a member made for another group (section 6.3).
 
 A single-key group's args MUST be 20 bytes, as the lock requires ([`sighash_all.c` L106][sighash-args];
 [XRTb-2][xrtb2] F11: 32-byte args were accepted before this rule). A multisig group's args MUST be 20 bytes, or 28
@@ -294,8 +302,8 @@ Kind `multisig-slh-dsa` is `c-sphincs-all-in-one-lock`, a multisig lock whose me
 On mainnet the code hash is a type ID, so the owners of the code cell, today three of five keys
 ([deployment record][qr-owners]), can replace the program or remove it. A file names the code cell it was made with, so
 after a replacement it can't be sent: make it again, and sign again. A lock can also name the same program by its data
-hash, the hash of that cell's data, with hash type `data1` or `data2`, as the testnet locks do. It then keeps that
-program whatever the owners do; if no live cell holds it, anyone can publish it again.
+hash, the hash of that cell's data, with hash type `data2`, as the testnet locks do. It then keeps that program whatever
+the owners do; if no live cell holds it, anyone can publish it again.
 
 Checking this lock's signatures takes SLH-DSA code that no other kind needs, so a reader MAY leave the lock out. It
 MUST then refuse every file with a config of this lock (`schema.multisig-configs`) or a signature of its form
@@ -670,6 +678,7 @@ Every id a reader reports, and where this text states it. The test vectors name 
 | `headers.hash` | reader check, offline | 2.4 |
 | `headers.missing` | reader check, offline | 2.4 |
 | `headers.unused` | reader check, offline | 2.4 |
+| `lock.hash-type` | reader check, offline | 6.1 |
 | `lock.single-key-args` | reader check, offline | 6.1 |
 | `lock.multisig-args` | reader check, offline | 6.1 |
 | `multisig-configs.values` | reader check, offline | 2.6 |
@@ -821,6 +830,7 @@ Every id a reader reports, and where this text states it. The test vectors name 
 [qr-args]: https://github.com/nervosnetwork/quantum-resistant-lock-script/blob/a4c988a3ca2165581469b440f99aa4c8835abe35/contracts/c-sphincs-all-in-one-lock/ckb-sphincsplus-root-lock.c#L86-L88
 [qr-script]: https://github.com/nervosnetwork/quantum-resistant-lock-script/blob/a4c988a3ca2165581469b440f99aa4c8835abe35/contracts/c-sphincs-all-in-one-lock/ckb-sphincsplus-root-lock.c#L145-L186
 [qr-lock]: https://github.com/nervosnetwork/quantum-resistant-lock-script/blob/a4c988a3ca2165581469b440f99aa4c8835abe35/contracts/c-sphincs-all-in-one-lock/ckb-sphincsplus-root-lock.c#L145-L215
+[qr-spawn]: https://github.com/nervosnetwork/quantum-resistant-lock-script/blob/a4c988a3ca2165581469b440f99aa4c8835abe35/contracts/c-sphincs-all-in-one-lock/ckb-sphincsplus-root-lock.c#L285-L370
 [qr-hash]: https://github.com/nervosnetwork/quantum-resistant-lock-script/blob/a4c988a3ca2165581469b440f99aa4c8835abe35/contracts/c-sphincs-all-in-one-lock/ckb-sphincsplus-root-lock.c#L271-L273
 [qr-context]: https://github.com/nervosnetwork/quantum-resistant-lock-script/blob/a4c988a3ca2165581469b440f99aa4c8835abe35/contracts/c-sphincs-all-in-one-lock/ckb-sphincsplus-root-lock.c#L413-L421
 [qr-common]: https://github.com/nervosnetwork/quantum-resistant-lock-script/blob/a4c988a3ca2165581469b440f99aa4c8835abe35/contracts/c-sphincs-all-in-one-lock/ckb-sphincsplus-common.h#L66-L67
