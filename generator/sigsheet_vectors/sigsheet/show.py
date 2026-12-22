@@ -3,8 +3,11 @@
 - The network: "mainnet" or "testnet" when the cell deps include known ones of that network only, else "unknown";
   each lock is shown as its script with its address, both forms labelled when the network is unknown.
 - Every input and output with its capacity, lock, type script, and the hash and size of its data.
-- An output with no type script and no data whose lock is an input's lock is "back to the lock of input i"; any other
-  output is a payment.
+- Each lock group's balance: what its inputs put in, what the outputs with its lock get, and the difference, in CKB, in
+  CKB under each type script and in each known token.
+- An output with no type script and no data is "back to the lock of input i" when it has that input's lock and the lock
+  gets no more CKB than it puts in, or when every input has that lock. Any other output is a payment, with how much more
+  CKB its lock gets than it puts in when the lock is an input's.
 - The amounts of known tokens (sUDT, xUDT) on each cell, and their totals in and out.
 - The fee (`fee.py`).
 - Each lock group: its kind, its members, who has signed and whether it is ready.
@@ -24,7 +27,7 @@ from ..ckb.dao import epoch_parts
 from ..ckb.hashing import ckbhash
 from ..ckb.molecule import Script, script_hash
 from ..ckb.rpc_json import fmt_bytes, fmt_uint, script_to
-from .fee import fee
+from .fee import Fee, fee
 from .finalize import status
 from .reader import Accepted, Group
 from .signatures import Verified
@@ -77,6 +80,37 @@ def _cell(index: int, output, data: bytes, network: str) -> dict:
     }
 
 
+def _balances(accepted: Accepted, f: Fee) -> dict[Script, dict]:
+    """For each input's lock: (type hash, asset) -> [what its inputs put in, what the outputs with that lock get]. CKB
+    in cells with no type script, CKB under each type script and each known token's amount are counted apart. A DAO
+    withdrawing input counts at its amount when that is proven, and otherwise at its capacity, the least it can be."""
+    raw = accepted.sheet.transaction.raw
+    proven = {d.index: d.amount for d in f.dao_inputs if d.exact}
+    balances: dict[Script, dict] = {o.lock: {(b"", "CKB"): [0, 0]} for o, _ in accepted.spent}
+    cells = [(0, o, d, proven.get(i, o.capacity)) for i, (o, d) in enumerate(accepted.spent)]
+    cells += [(1, o, d, o.capacity) for o, d in zip(raw.outputs, raw.outputs_data, strict=True) if o.lock in balances]
+    for side, output, data, capacity in cells:
+        type_hash = b"" if output.type is None else script_hash(output.type)
+        token = _token(output, data)
+        balances[output.lock].setdefault((type_hash, "CKB"), [0, 0])[side] += capacity
+        if token is not None and token["amount"] is not None:
+            balances[output.lock].setdefault((type_hash, token["kind"]), [0, 0])[side] += int(token["amount"])
+    return balances
+
+
+def _balance_view(balance: dict) -> list[dict]:
+    return [
+        {
+            "asset": asset,
+            "type_hash": fmt_bytes(type_hash) if type_hash else None,
+            "in": str(put_in),
+            "out": str(gets),
+            "difference": str(gets - put_in),
+        }
+        for (type_hash, asset), (put_in, gets) in sorted(balance.items())
+    ]
+
+
 def _group_view(group: Group, st, verified: Verified) -> dict:
     if group.kind is None:
         return {
@@ -105,13 +139,17 @@ def view(accepted: Accepted, verified: Verified) -> dict:
     network = scripts.network(raw.cell_deps)
     inputs = [_cell(i, o, d, network) for i, (o, d) in enumerate(accepted.spent)]
     input_locks = [o.lock for o, _ in accepted.spent]
+    f = fee(accepted)
+    balances = _balances(accepted, f)
     outputs = []
     for j, (o, d) in enumerate(zip(raw.outputs, raw.outputs_data, strict=True)):
         cell = _cell(j, o, d, network)
-        plain = o.type is None and d == b""
-        cell["label"] = (
-            f"back to the lock of input {input_locks.index(o.lock)}" if plain and o.lock in input_locks else "payment"
-        )
+        balance = balances.get(o.lock, {})
+        gain = sum(gets - put_in for (_, asset), (put_in, gets) in balance.items() if asset == "CKB")
+        # A lock that every input has can take nothing from another one.
+        back = o.lock in balances and o.type is None and d == b"" and (gain <= 0 or len(balances) == 1)
+        cell["label"] = f"back to the lock of input {input_locks.index(o.lock)}" if back else "payment"
+        cell["capacity_gain"] = str(gain) if gain > 0 and not back else None
         outputs.append(cell)
 
     totals: dict[str, dict] = {}
@@ -126,7 +164,6 @@ def view(accepted: Accepted, verified: Verified) -> dict:
             entry[side] += int(t["amount"])
     tokens = [{**e, "in": str(e["in"]), "out": str(e["out"])} for _, e in sorted(totals.items())]
 
-    f = fee(accepted)
     fee_view = {
         "kind": f.kind,
         "shannons": None if f.shannons is None else str(f.shannons),
@@ -177,6 +214,9 @@ def view(accepted: Accepted, verified: Verified) -> dict:
         "outputs": outputs,
         "tokens": tokens,
         "fee": fee_view,
-        "groups": [_group_view(g, sts[h], verified) for h, g in accepted.groups.items()],
+        "groups": [
+            {**_group_view(g, sts[h], verified), "balance": _balance_view(balances[g.lock])}
+            for h, g in accepted.groups.items()
+        ],
         "warnings": warnings,
     }

@@ -1,11 +1,12 @@
 """The attack vectors (issue #6): each one changes an honest base vector's file, or is a synthetic file.
 
-Each attack declares the result its design-stage experiment showed (X4, XRT-2, XRT-3, XRTb-2), or for the
-quantum-resistant lock the result its rules give, as the v0.1 rules state it: the file refused with a check id, or
-accepted with named signatures dropped; whether it is ready; and the merge with its honest base, run in both orders:
-refused with a check id, or equal to the base's merged file (and so to its final transaction). Building an attack
-computes every result from the rules and stops when one differs from the declaration. The attacks are built on recorded
-devnet and testnet cases and synthetic files, never on the mainnet cases, so they run offline.
+Each attack declares the result its design-stage experiment showed (X4, XRT-2, XRT-3, XRTb-2), or for the later ones
+the result the rules give, as the v0.1 rules state it: the file refused with a check id, or accepted with named
+signatures dropped; whether it is ready; the warnings a signer gets and the outputs shown as payments; and the merge
+with its honest base, run in both orders: refused with a check id, or equal to the base's merged file (and so to its
+final transaction). Building an attack computes every result from the rules and stops when one differs from the
+declaration. The attacks are built on recorded devnet and testnet cases and synthetic files, never on the mainnet cases,
+so they run offline.
 """
 
 import copy
@@ -26,6 +27,7 @@ class Attack:
     final: str | None = None
     merge: str | None = None
     warnings: tuple[str, ...] = ()
+    payments: tuple[int, ...] | None = None
 
 
 ATTACKS = (
@@ -47,6 +49,7 @@ ATTACKS = (
     Attack("single-key-args-32", "lock.single-key-args"),
     Attack("token-consumed", "accepted", (), False, warnings=("type-leaves",)),
     Attack("since-rejected-by-lock", "accepted", (), False, merge="merge.unsigned-id", warnings=("since-rejected",)),
+    Attack("payment-that-looks-like-change", "accepted", (), False, payments=(0,)),
     Attack("slh-dsa-wrong-signature-size", "schema.signatures", merge="schema.signatures"),
     Attack("slh-dsa-wrong-key-type", "accepted", ("drop.not-member", "drop.not-member"), False, merge="base"),
     Attack("slh-dsa-non-member-signature", "accepted", ("drop.not-member",), False, merge="base"),
@@ -154,6 +157,9 @@ def build(
         found = {w["id"] for w in result["shown"]["warnings"]}
         if not set(attack.warnings) <= found:
             problems.append(f"warnings {sorted(found)}")
+        payments = tuple(o["index"] for o in result["shown"]["outputs"] if o["label"] == "payment")
+        if attack.payments not in (None, payments):
+            problems.append(f"payments {payments}")
     if base is not None:
         orders = [
             _merge([base["merged.json"], data], development_chain),

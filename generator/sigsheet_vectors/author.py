@@ -375,6 +375,20 @@ def token_consumed() -> dict:
     return _synthetic(spent, [_cell(1200 * CKB - 100_000, ms_lock)], [V2_DEPS], [cfg])
 
 
+def payment_that_looks_like_change() -> dict:
+    """The proposer adds a small input of their own, and all but 200 CKB of the group's million goes to that input's
+    lock. The third input is an honest co-payer's, whose change is change."""
+    m = [Key() for _ in range(3)]
+    ms_lock, cfg = _multisig((scripts.V2_CODE_HASH, "data1"), m, 0, 2)
+    proposer, co_payer = (_script(scripts.SINGLE_KEY_CODE_HASH, "type", Key().hash) for _ in range(2))
+    return _synthetic(
+        [(_cell(n * CKB, lock), "0x") for n, lock in ((1_000_000, ms_lock), (100, proposer), (500, co_payer))],
+        [_cell(999_900 * CKB, proposer), _cell(200 * CKB, ms_lock), _cell(500 * CKB - 100_000, co_payer)],
+        [V2_DEPS, SINGLE_KEY_DEPS],
+        [cfg],
+    )
+
+
 def _base(case: str, frm: str, change: dict, source: str) -> dict:
     return {"base": case, "from": frm, "change": change, "source": source}
 
@@ -519,6 +533,7 @@ def attack_inputs() -> dict[str, dict]:
             {"kind": "set-since", "input": 0, "since": fmt_uint(0x8000000000000001)},
             "XRT-3 C",
         ),
+        "payment-that-looks-like-change": {**payment_that_looks_like_change(), "base": None, "source": SYNTHETIC},
         **slh_dsa_attack_inputs(),
     }
 

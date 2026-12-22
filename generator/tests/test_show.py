@@ -1,16 +1,176 @@
-"""What a signer is shown: tokens and the type warning, labels, the since rule, the network."""
+"""What a signer is shown: each lock's balance, tokens and the type warning, labels, the since rule, the network."""
 
 import pathlib
+import random
 import unittest
 
+from sigsheet_vectors import author
+from sigsheet_vectors.author import CKB
+from sigsheet_vectors.ckb import scripts
 from sigsheet_vectors.sigsheet import canonical, reader, show, signatures
 
 ROOT = pathlib.Path(__file__).resolve().parents[2] / "vectors"
+TOKEN = author._script(author.XUDT_CODE_HASH, "data1", b"\x11" * 32)
+OTHER_TYPE = author._script(b"\x22" * 32, "data1", b"")
+SEED = 20261222
+
+
+def view_of(data: bytes) -> dict:
+    accepted = reader.read(data, development_chain=True)
+    return show.view(accepted, signatures.verify(accepted))
 
 
 def view(path: str) -> dict:
-    accepted = reader.read((ROOT / path).read_bytes(), development_chain=True)
+    return view_of((ROOT / path).read_bytes())
+
+
+def units(n: int) -> str:
+    return "0x" + n.to_bytes(16, "little").hex()
+
+
+def cell(owner: str, ckb: float, type_: dict | None = None, data: str = "0x") -> tuple[dict, str]:
+    """A cell of a single-key lock named by one letter: V a vault, P its payee, T a thief, C an honest co-payer."""
+    lock = author._script(scripts.SINGLE_KEY_CODE_HASH, "type", owner.encode() * 20)
+    return author._cell(round(ckb * CKB), lock, type_), data
+
+
+def payment(spent: list[tuple], outputs: list[tuple]) -> dict:
+    """What a payment shows, from `cell`'s arguments for each cell spent and created."""
+    created = [cell(*c) for c in outputs]
+    value = author._synthetic([cell(*c) for c in spent], [o for o, _ in created], [], [])
+    value["transaction"]["outputs_data"] = [d for _, d in created]
+    accepted = author._accepted(value)
     return show.view(accepted, signatures.verify(accepted))
+
+
+def labels(v: dict) -> list[tuple[str, float | None]]:
+    """Each output's label, and how much more CKB its lock gets than it puts in."""
+    return [(o["label"], None if o["capacity_gain"] is None else int(o["capacity_gain"]) / CKB) for o in v["outputs"]]
+
+
+def balance(v: dict, group: int) -> list[tuple]:
+    """A lock group's lines: the asset, whether it is under a type script, in, out."""
+    lines = v["groups"][group]["balance"]
+    for line in lines:
+        assert int(line["difference"]) == int(line["out"]) - int(line["in"])
+    return [(line["asset"], line["type_hash"] is not None, int(line["in"]), int(line["out"])) for line in lines]
+
+
+class BalanceTest(unittest.TestCase):
+    def test_a_thief_s_small_input_doesn_t_make_a_payment_change(self):
+        v = payment([("V", 1_000_000), ("T", 100)], [("T", 999_900), ("V", 199.999)])
+        self.assertEqual(labels(v), [("payment", 999_800), ("back to the lock of input 0", None)])
+        self.assertEqual(balance(v, 0), [("CKB", False, 1_000_000 * CKB, 19_999_900_000)])
+        self.assertEqual(balance(v, 1), [("CKB", False, 100 * CKB, 999_900 * CKB)])
+
+    def test_a_gain_split_over_inputs_and_outputs_is_a_payment(self):
+        v = payment(
+            [("V", 1000), ("T", 200), ("S", 100), ("T", 200)],
+            [("T", 300), ("T", 300), ("T", 300, OTHER_TYPE), ("S", 100), ("P", 99.999), ("V", 400)],
+        )
+        self.assertEqual(
+            labels(v),
+            [("payment", 500)] * 3
+            + [("back to the lock of input 2", None), ("payment", None), ("back to the lock of input 0", None)],
+        )
+        v = payment([("V", 1000), ("T", 100)], [("T", 100), ("T", 0.00000001), ("V", 999)])
+        self.assertEqual([o["capacity_gain"] for o in v["outputs"]], ["1", "1", None])
+
+    def test_an_honest_co_payer_s_change_is_change(self):
+        v = payment([("V", 1000), ("C", 500)], [("P", 600), ("V", 600), ("C", 200), ("C", 99.999)])
+        self.assertEqual(
+            labels(v),
+            [("payment", None), ("back to the lock of input 0", None)] + [("back to the lock of input 1", None)] * 2,
+        )
+        v = payment([("V", 1000), ("C", 500)], [("P", 999.999), ("C", 500)])
+        self.assertEqual(labels(v)[1], ("back to the lock of input 1", None))
+
+    def test_ckb_under_a_type_script_has_its_own_line(self):
+        # To the vault's own lock, but under a type script that may never let it go again.
+        v = payment([("V", 1000)], [("V", 999.999, OTHER_TYPE)])
+        self.assertEqual(labels(v), [("payment", None)])
+        self.assertEqual(balance(v, 0), [("CKB", False, 1000 * CKB, 0), ("CKB", True, 0, 99_999_900_000)])
+        # A cell with a type script this reader doesn't know leaves, and as much CKB comes back.
+        v = payment([("V", 300, OTHER_TYPE), ("T", 400)], [("T", 300, OTHER_TYPE), ("V", 300), ("T", 99.999)])
+        self.assertEqual(balance(v, 0), [("CKB", False, 0, 300 * CKB), ("CKB", True, 300 * CKB, 0)])
+
+    def test_tokens_have_their_own_line(self):
+        v = payment(
+            [("V", 200, TOKEN, units(1000)), ("C", 500)],
+            [("C", 200, TOKEN, units(400)), ("V", 200, TOKEN, units(600)), ("V", 100), ("C", 199.999)],
+        )
+        self.assertEqual(
+            balance(v, 0),
+            [("CKB", False, 0, 100 * CKB), ("CKB", True, 200 * CKB, 200 * CKB), ("xUDT", True, 1000, 600)],
+        )
+        self.assertEqual(
+            balance(v, 1),
+            [("CKB", False, 500 * CKB, 19_999_900_000), ("CKB", True, 0, 200 * CKB), ("xUDT", True, 0, 400)],
+        )
+        # The vault is paid 100 CKB for its tokens.
+        self.assertEqual(
+            labels(v),
+            [("payment", None), ("payment", 100), ("payment", 100), ("back to the lock of input 1", None)],
+        )
+
+    def test_a_dao_withdrawal_beside_another_lock(self):
+        def withdrawal(case: str, to_vault: int, to_other: int) -> dict:
+            v = canonical.check((ROOT / "cases" / case / "file.json").read_bytes())
+            funding = author._synthetic([cell("C", 100)], [], [], [])
+            v["context"] |= funding["context"]
+            tx = v["transaction"]
+            tx["inputs"] += funding["transaction"]["inputs"]
+            tx["witnesses"].append("0x")
+            tx["outputs"][0]["capacity"] = hex(to_vault)
+            tx["outputs"].append(cell("C", to_other / CKB)[0])
+            tx["outputs_data"].append("0x")
+            return view_of(canonical.encode(v))
+
+        amount = 500_712_622_788
+        v = withdrawal("dao-two-deposits", amount - 100_000, 100 * CKB)
+        self.assertEqual(labels(v), [("back to the lock of input 0", None), ("back to the lock of input 2", None)])
+        self.assertEqual(balance(v, 0), [("CKB", False, 0, amount - 100_000), ("CKB", True, amount, 0)])
+        v = withdrawal("dao-two-deposits", amount - 700 * CKB, 800 * CKB)
+        self.assertEqual(labels(v), [("back to the lock of input 0", None), ("payment", 700)])
+        # Without a proof the interest isn't known, so the deposits count at their capacity.
+        v = withdrawal("dao-two-deposits-no-proofs", amount - 100_000, 100 * CKB)
+        self.assertEqual(
+            labels(v), [("payment", (amount - 100_000 - 5000 * CKB) / CKB), ("back to the lock of input 2", None)]
+        )
+
+    def test_a_lock_that_every_input_has_gets_change(self):
+        # With no proofs the deposits count at their capacity, less than what comes back.
+        v = view("cases/dao-two-deposits-no-proofs/merged.json")
+        self.assertEqual(labels(v), [("back to the lock of input 0", None)])
+        value = canonical.check((ROOT / "cases/dao-two-deposits-no-proofs/file.json").read_bytes())
+        value["transaction"]["outputs"][0]["type"] = OTHER_TYPE
+        self.assertEqual(labels(view_of(canonical.encode(value))), [("payment", 7.12522788)])
+
+    def test_every_loss_is_a_payment_or_the_fee(self):
+        rng = random.Random(SEED)
+        for _ in range(200):
+            types = [None, None, None, OTHER_TYPE, TOKEN]
+            spent = [(rng.choice("VTC"), rng.randint(1, 1000), rng.choice(types)) for _ in range(rng.randint(1, 5))]
+            left = sum(c[1] for c in spent)
+            outputs = []
+            while left > 0 and len(outputs) < 6:
+                ckb = min(left, rng.randint(1, 1000))
+                outputs.append((rng.choice("VTCP"), ckb, rng.choice(types)))
+                left -= ckb
+            v = payment(spent, outputs)
+            hashes = {i["lock"]["script"]["args"] for i in v["inputs"]}
+            for g in v["groups"]:
+                lock = v["inputs"][g["inputs"][0]]["lock"]["script"]
+                gain = sum(int(line["difference"]) for line in g["balance"] if line["asset"] == "CKB")
+                paid = sum(
+                    int(o["capacity"]) for o in v["outputs"] if o["label"] == "payment" and o["lock"]["script"] != lock
+                )
+                self.assertLessEqual(-gain, paid + int(v["fee"]["shannons"]))
+                own = [o for o in v["outputs"] if o["lock"]["script"] == lock]
+                if gain > 0 and len(hashes) > 1:
+                    self.assertEqual({(o["label"], o["capacity_gain"]) for o in own}, {("payment", str(gain))})
+                else:
+                    self.assertEqual({o["capacity_gain"] for o in own} - {None}, set())
 
 
 class ShowTest(unittest.TestCase):

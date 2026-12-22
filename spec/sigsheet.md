@@ -448,13 +448,20 @@ A reader MUST show a signer only what it derives from the checked file, never a 
 declares: the schema has no field for one ([D10][dr-3]; [X4][x4-attacks] attack 9: a display field is refused; the
 incidents behind this rule are in [design record 5.6][dr-56]). It MUST show:
 
-- every output, with its capacity, lock, type script, and the hash and size of its data; an output with no type script
-  and no data whose lock is some input's lock is labelled as going back to the lock of that input, and any other output
-  is a payment. A type script runs again when its cell is spent ([RFC 0022 L217][rfc0022-type]), so "back to an input's
-  lock" requires no type and no data;
+- every output, with its capacity, lock, type script, and the hash and size of its data. An output with no type script
+  and no data whose lock is some input's lock is labelled as going back to the lock of that input when the lock gets no
+  more CKB from all the outputs than its inputs put in, or when every input has that lock. Any other output is a
+  payment, and when its lock is an input's and gets more CKB than it put in, the reader says how much more: otherwise a
+  proposer who adds a small input of their own makes any payment to themselves look like change (vector
+  `payment-that-looks-like-change`). A type script runs again when its cell is spent ([RFC 0022 L217][rfc0022-type]), so
+  "back to an input's lock" requires no type and no data;
 - every input, with the same fields, from its previous transaction;
 - the fee (section 9.2);
 - each lock group, its kind, its members, who has signed and whether it is ready;
+- each lock group's balance: what its inputs put in, what the outputs with its lock get, and the difference, counted
+  apart for the CKB in cells with no type script, the CKB under each type script and the amount of each known token. A
+  Nervos DAO withdrawing input puts in its maximum withdraw when a proof shows it (section 9.2), and otherwise its
+  capacity: a bound would let a payment pass as change;
 - the network, `mainnet` or `testnet`, when the transaction's cell deps include known cell deps of that network only
   ([CCC's tables][ccc-mainnet] and section 6.3); otherwise `unknown`, and then each lock as its script with both address
   forms, labelled ([RFC 0021][rfc0021]: full-format addresses, `ckb` and `ckt`). The file has no network field: a
@@ -595,6 +602,7 @@ covers the input cells too (section 6.3); a reader checks them the same way for 
 | A signature made for one quantum-resistant group, used for another group in the same transaction that lists the same key | A member is in at most one of the lock's groups in a file | `multisig-configs.shared-key` | vector `slh-dsa-shared-key`: the deployed lock took one signature for both groups, though their templates differed |
 | A quantum-resistant signature of another size, or filed under the same key with another parameter byte | The signer's parameter byte fixes both sizes, and is part of the member | `schema.signatures`, `drop.not-member` | vectors `slh-dsa-wrong-signature-size`, `slh-dsa-wrong-key-type` |
 | A since the lock will reject | The since warning follows each deployment's rule | section 9.1 | [XRT-3][xrt3] part C |
+| A payment to the proposer that looks like change, because the proposer added a small input | "Back to an input's lock" only when that lock gets no more than it put in, and each group's balance | section 9.1 | vector `payment-that-looks-like-change` |
 | A type script hiding in "change" | "Back to an input's lock" only with no type and no data | section 9.1 | rule |
 | A code deployment with a swapped binary | Each output's data hash is shown | section 9.1 | rule |
 | Replay, on one network or across networks | Out points can't be spent twice; the networks share no out point | section 10.2 | [X4][x4-attacks] attacks 6a-6b |
