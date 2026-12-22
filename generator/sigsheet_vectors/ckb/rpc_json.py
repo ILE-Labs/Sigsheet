@@ -92,7 +92,7 @@ def fmt_bytes(b: bytes) -> str:
 
 def script_from(v, path: str) -> Script:
     v = expect_object(v, path, ("code_hash", "hash_type", "args"))
-    if v["hash_type"] not in HASH_TYPES:
+    if not isinstance(v["hash_type"], str) or v["hash_type"] not in HASH_TYPES:
         raise JsonShapeError(f"{path}.hash_type", f"must be one of {sorted(HASH_TYPES)}")
     return Script(
         parse_bytes(v["code_hash"], f"{path}.code_hash", 32), v["hash_type"], parse_bytes(v["args"], f"{path}.args")
@@ -139,7 +139,7 @@ def cell_output_to(o: CellOutput) -> dict:
 
 def cell_dep_from(v, path: str) -> CellDep:
     v = expect_object(v, path, ("out_point", "dep_type"))
-    if v["dep_type"] not in DEP_TYPES:
+    if not isinstance(v["dep_type"], str) or v["dep_type"] not in DEP_TYPES:
         raise JsonShapeError(f"{path}.dep_type", f"must be one of {sorted(DEP_TYPES)}")
     return CellDep(out_point_from(v["out_point"], f"{path}.out_point"), v["dep_type"])
 

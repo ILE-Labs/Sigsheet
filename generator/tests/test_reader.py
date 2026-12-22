@@ -91,6 +91,24 @@ class ReaderChecksTest(unittest.TestCase):
             lambda v: next(iter(v["signatures"].values())).update({"0x" + "11" * 20: "0x" + "00" * 64}),
         )
 
+    def test_true_and_false_are_refused_by_their_field_s_check(self):
+        def places(v):
+            """Every (object or array, key) in a value."""
+            for k in list(v) if type(v) is dict else range(len(v)):
+                yield v, k
+                if type(v[k]) in (dict, list):
+                    yield from places(v[k])
+
+        for base in (self.s1, self.dao, self.slh):
+            for field in base:
+                v = copy.deepcopy(base)
+                for holder, key in [(v, field), *(places(v[field]) if type(v[field]) is dict else ())]:
+                    was = holder[key]
+                    for boolean in (True, False):
+                        holder[key] = boolean
+                        self.assertEqual(refusal(v), "schema." + field.replace("_", "-"), (field, key))
+                    holder[key] = was
+
     def test_transaction(self):
         self.refuses("transaction.outputs-data", lambda v: v["transaction"]["outputs_data"].pop())
         self.refuses(

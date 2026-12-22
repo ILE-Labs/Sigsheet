@@ -5,7 +5,7 @@ are then equal: each file holds exactly the entries its transaction needs. The r
 signature in low-s form, the smaller bytes when one signer has two, and signatures beyond M; inclusion proofs and
 configs are united (each is keyed by a hash of its content); entries of carried kinds are kept unchanged, and two
 different entries under one signer in such a group refuse the merge, since no reader of that version can tell which
-is valid. Dropped entries don't reach the result.
+is valid. Dropped entries don't reach the result. The result is a file the reader accepts, or the merge is refused.
 """
 
 from ..ckb.rpc_json import proof_to
@@ -60,7 +60,10 @@ def merge(files: list[bytes], development_chain: bool = False) -> bytes:
     base = accepted[0].sheet
     merged = Sheet(base.transaction, base.context, base.headers, proofs, configs, signatures)
     out = canonical.encode(to_json(merged))
-    read(out, development_chain)
+    try:
+        read(out, development_chain)
+    except Refused as e:
+        raise MergeRefused(e.check_id, f"the merged file is refused: {e.detail}") from e
     return out
 
 

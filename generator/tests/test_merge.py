@@ -52,6 +52,21 @@ class MergeTest(unittest.TestCase):
             merge.merge([a, a + b"\n"], True)
         self.assertEqual(e.exception.check_id, "canonical.form")
 
+    def test_a_merged_file_the_reader_refuses_refuses_the_merge(self):
+        value = canonical.check((ROOT / "cases/unknown-lock-partial/merged.json").read_bytes())
+        (carried, (entry,)) = next((g, e.values()) for g, e in value["signatures"].items() if len(e) == 1)
+
+        def copy(first: int, last: int) -> bytes:
+            entries = {f"0x{n:040x}": entry for n in range(first, last)}
+            return canonical.encode({**value, "signatures": {**value["signatures"], carried: entries}})
+
+        one, two, too_many = copy(0, 200), copy(100, 255), copy(100, 256)
+        self.assertEqual(merge.merge([one, two]), copy(0, 255))
+        for files in ([one, too_many], [too_many, one], [one, two, too_many]):
+            with self.assertRaises(merge.MergeRefused) as e:
+                merge.merge(files)
+            self.assertEqual(e.exception.check_id, "signatures.carried-limit")
+
 
 if __name__ == "__main__":
     unittest.main()

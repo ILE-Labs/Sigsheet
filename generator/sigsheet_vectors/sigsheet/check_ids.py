@@ -17,7 +17,7 @@ READER_CHECKS = (
     Check(
         "canonical.json",
         "The file is ASCII text holding one JSON value in the domain: no fraction or exponent, no NaN or Infinity, "
-        "no repeated key, integers below 2^53.",
+        "no repeated key, integers below 2^53, arrays and objects nested at most 64 deep.",
     ),
     Check("canonical.form", "Re-encoding the parsed value by RFC 8785 gives exactly the file's bytes."),
     Check("schema.fields", "The file is an object with exactly the seven fields."),

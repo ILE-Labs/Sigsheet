@@ -37,8 +37,12 @@ class ShapesTest(unittest.TestCase):
         rpc_json.script_from(self.SCRIPT, "s")
         with self.assertRaises(JsonShapeError):
             rpc_json.script_from({**self.SCRIPT, "extra": 1}, "s")
-        with self.assertRaises(JsonShapeError):
-            rpc_json.script_from({**self.SCRIPT, "hash_type": "Type"}, "s")
+        for bad in ("Type", None, 1, {}, []):
+            with self.assertRaises(JsonShapeError):
+                rpc_json.script_from({**self.SCRIPT, "hash_type": bad}, "s")
+            with self.assertRaises(JsonShapeError):
+                out_point = {"tx_hash": "0x" + "11" * 32, "index": "0x0"}
+                rpc_json.cell_dep_from({"out_point": out_point, "dep_type": bad}, "d")
         with self.assertRaises(JsonShapeError):
             rpc_json.cell_output_from({"capacity": "0x1", "lock": self.SCRIPT}, "o")
 

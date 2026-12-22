@@ -6,12 +6,13 @@ strings with `"` and `\\` escaped, U+0008, U+0009, U+000A, U+000C and U+000D as 
 points below U+0020 as `\\u00hh` in lowercase, and every other character as it is (3.2.2.2); integers as their decimal
 digits, as ECMAScript writes a double that holds them (3.2.2.3); object members sorted by their keys' UTF-16 code
 units, which for ASCII keys is code point order (3.2.3). The output is ASCII. Anything outside the domain is refused,
-never approximated.
+never approximated, and so are arrays and objects nested more than 64 deep.
 """
 
 import json
 
 MAX_SAFE_INTEGER = 2**53 - 1
+MAX_DEPTH = 64
 _SHORT_ESCAPES = {0x08: "\\b", 0x09: "\\t", 0x0A: "\\n", 0x0C: "\\f", 0x0D: "\\r", 0x22: '\\"', 0x5C: "\\\\"}
 
 
@@ -39,7 +40,9 @@ def _string(s: str, out: list[str]) -> None:
     out.append('"')
 
 
-def _value(v, out: list[str]) -> None:
+def _value(v, out: list[str], depth: int = 0) -> None:
+    if type(v) in (list, dict) and depth == MAX_DEPTH:
+        raise _too_deep()
     if v is None:
         out.append("null")
     elif v is True:
@@ -57,7 +60,7 @@ def _value(v, out: list[str]) -> None:
         for i, item in enumerate(v):
             if i:
                 out.append(",")
-            _value(item, out)
+            _value(item, out, depth + 1)
         out.append("]")
     elif type(v) is dict:
         if any(type(k) is not str for k in v):
@@ -68,7 +71,7 @@ def _value(v, out: list[str]) -> None:
                 out.append(",")
             _string(k, out)
             out.append(":")
-            _value(v[k], out)
+            _value(v[k], out, depth + 1)
         out.append("}")
     else:
         raise CanonicalError("canonical.json", f"a {type(v).__name__}, outside the domain")
@@ -78,6 +81,17 @@ def encode(value) -> bytes:
     out: list[str] = []
     _value(value, out)
     return "".join(out).encode("ascii")
+
+
+def _too_deep() -> CanonicalError:
+    return CanonicalError("canonical.json", f"arrays and objects nested more than {MAX_DEPTH} deep")
+
+
+def _integer(text: str) -> int:
+    # Python's own conversion refuses a long number with an error of its own.
+    if len(text.lstrip("-")) > len(str(MAX_SAFE_INTEGER)):
+        raise CanonicalError("canonical.json", "an integer beyond 2^53 - 1")
+    return int(text)
 
 
 def _no_float(text: str):
@@ -98,15 +112,19 @@ def _unique(pairs):
 
 
 def decode(data: bytes):
-    """Parse ASCII JSON in the domain, refusing fractions, exponents, NaN, Infinity and repeated keys."""
+    """Parse ASCII JSON, refusing fractions, exponents, NaN, Infinity, repeated keys and what the parser can't hold."""
     try:
         text = data.decode("ascii")
     except UnicodeDecodeError as e:
         raise CanonicalError("canonical.json", "the bytes aren't ASCII") from e
     try:
-        return json.loads(text, parse_float=_no_float, parse_constant=_no_constant, object_pairs_hook=_unique)
+        return json.loads(
+            text, parse_int=_integer, parse_float=_no_float, parse_constant=_no_constant, object_pairs_hook=_unique
+        )
     except json.JSONDecodeError as e:
         raise CanonicalError("canonical.json", f"not JSON: {e.msg}") from e
+    except RecursionError as e:
+        raise _too_deep() from e
 
 
 def check(data: bytes):

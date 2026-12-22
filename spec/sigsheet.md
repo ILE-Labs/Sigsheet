@@ -153,8 +153,11 @@ number is a hex string.
 
 A reader MUST check the canonical form **first**, on the parsed file, before anything else and before any signature is
 dropped: it parses the file, re-encodes the value by RFC 8785 and refuses the file on any byte difference
-([XRT-2][xrt2] F10). A value outside the domain (a fraction or an exponent, NaN, a repeated key, a non-ASCII byte) MUST
-be refused. One content has one byte string, so files can be compared, hashed and merged byte for byte.
+([XRT-2][xrt2] F10). A value outside the domain (a fraction or an exponent, NaN, a repeated key, a non-ASCII byte, an
+integer of 2^53 or more, however long) MUST be refused, and so MUST arrays and objects nested more than 64 deep: a valid
+file nests 6, and parsers fail at different depths. No field takes `true` or `false`; a reader refuses one by the check
+of the field that holds it (`schema.*`), not here. One content has one byte string, so files can be compared, hashed and
+merged byte for byte.
 
 ## 4. Witness templates and the unsigned id
 
@@ -189,7 +192,7 @@ move value if it fails: the transaction fails on chain ([design record 5.2][dr-5
 
 | # | Check id | The file is refused unless | Runs |
 |---|---|---|---|
-| 1 | `canonical.json` | The file is ASCII text holding one JSON value in the domain: no fraction or exponent, no NaN or Infinity, no repeated key, integers below 2^53. | offline |
+| 1 | `canonical.json` | The file is ASCII text holding one JSON value in the domain: no fraction or exponent, no NaN or Infinity, no repeated key, integers below 2^53, arrays and objects nested at most 64 deep. | offline |
 | 2 | `canonical.form` | Re-encoding the parsed value by RFC 8785 gives exactly the file's bytes. | offline |
 | 3 | `schema.fields` | The file is an object with exactly the seven fields. | offline |
 | 4 | `schema.version` | `version` is "0x1". | offline |
@@ -403,6 +406,8 @@ Anyone MAY merge copies of a file, in any order and any grouping ([D11][dr-3]):
 - Entries of a carried kind are kept unchanged; two different entries under one signer in such a group MUST refuse the
   merge, because no reader of this version can tell which is valid. A reader that signs the kind resolves them by
   verifying ([XRTb-2][xrtb2] F01: under a "smaller bytes" rule, 65 zero bytes replaced a valid signature).
+- The result MUST be a file the reader accepts: when a carried group's entries together pass the limit of section 7, the
+  merge is refused with `signatures.carried-limit`.
 
 | Check id | The merge is refused unless |
 |---|---|

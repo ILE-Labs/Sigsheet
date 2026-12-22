@@ -45,11 +45,29 @@ class CheckTest(unittest.TestCase):
             b'{"a":1}\n': "canonical.form",
             b'{"a":"\\u0041"}': "canonical.form",
             b'{"a":-0}': "canonical.form",
+            b"9" * 5_000: "canonical.json",
+            b"-" + b"9" * 5_000: "canonical.json",
+            b"9007199254740992": "canonical.json",
+            b"[" * 65 + b"]" * 65: "canonical.json",
+            b'{"a":' * 65 + b"0" + b"}" * 65: "canonical.json",
+            b"[" * 900 + b"]" * 900: "canonical.json",
+            b"[" * 100_000 + b"]" * 100_000: "canonical.json",
+            b'{"a":' * 100_000 + b"0" + b"}" * 100_000: "canonical.json",
+            b"[" * 100_000: "canonical.json",
         }
         for data, check_id in cases.items():
-            with self.assertRaises(CanonicalError, msg=data) as e:
+            with self.assertRaises(CanonicalError, msg=data[:40]) as e:
                 canonical.check(data)
-            self.assertEqual(e.exception.check_id, check_id, data)
+            self.assertEqual(e.exception.check_id, check_id, data[:40])
+
+    def test_the_largest_values_in_the_domain(self):
+        for data in (
+            b"9007199254740991",
+            b"-9007199254740991",
+            b"[" * 64 + b"]" * 64,
+            b'{"a":' * 64 + b"0" + b"}" * 64,
+        ):
+            canonical.check(data)
 
 
 if __name__ == "__main__":
