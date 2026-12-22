@@ -27,6 +27,8 @@ def _h(x: str) -> bytes:
 
 SINGLE_KEY_CODE_HASH = _h("9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8")
 GENESIS_CODE_HASH = _h("5c5069eb0857efc65e1bca0c07df34c31663b3622fd3876c876320fc9634e2a8")
+MAINNET_2024_CODE_HASH = _h("d1a9f877aed3f5e07cb9c52b61ab96d06f250ae6883cc7f0a2423db0976fc821")
+TESTNET_2024_CODE_HASH = _h("765b3ed6ae264b335d07e73ac332bf2c0f38f8d3340ed521cb447b4c42dd5f09")
 V2_CODE_HASH = _h("36c971b8d41fbd94aabca77dc75e826729ac98447b46f91e00796155dddb0d29")
 SLH_DSA_MAINNET_CODE_HASH = _h("302d35982f865ebcbedb9a9360e40530ed32adb8e10b42fbbe70d8312ff7cedf")
 SLH_DSA_TESTNET_CODE_HASH = _h("147ecbb5c5127d982ee1362d2c2bb4267803da2eb006d150e88af6caaa0a7eaf")
@@ -39,12 +41,30 @@ SLH_DSA_CODE_HASHES = (SLH_DSA_MAINNET_CODE_HASH, SLH_DSA_TESTNET_CODE_HASH, SLH
 LOCK_KINDS = {
     (SINGLE_KEY_CODE_HASH, "type"): SINGLE_KEY,
     (GENESIS_CODE_HASH, "type"): MULTISIG_GENESIS,
-    (_h("d1a9f877aed3f5e07cb9c52b61ab96d06f250ae6883cc7f0a2423db0976fc821"), "type"): MULTISIG_2024,
-    (_h("765b3ed6ae264b335d07e73ac332bf2c0f38f8d3340ed521cb447b4c42dd5f09"), "type"): MULTISIG_2024,
+    (MAINNET_2024_CODE_HASH, "type"): MULTISIG_2024,
+    (TESTNET_2024_CODE_HASH, "type"): MULTISIG_2024,
     (V2_CODE_HASH, "data1"): MULTISIG_V2,
     (SLH_DSA_MAINNET_CODE_HASH, "type"): MULTISIG_SLH_DSA,
     (SLH_DSA_MAINNET_DATA_HASH, "data2"): MULTISIG_SLH_DSA,
     (SLH_DSA_TESTNET_CODE_HASH, "data2"): MULTISIG_SLH_DSA,
+}
+
+# The code hashes above whose program is on one network only.
+ONE_NETWORK_CODE_HASHES = {
+    MAINNET_2024_CODE_HASH: "mainnet",
+    TESTNET_2024_CODE_HASH: "testnet",
+    SLH_DSA_MAINNET_CODE_HASH: "mainnet",
+    SLH_DSA_MAINNET_DATA_HASH: "mainnet",
+    SLH_DSA_TESTNET_CODE_HASH: "testnet",
+}
+
+# The lengths of each kind's args, in bytes: a multisig lock's end with a since when they have 28.
+ARGS_SIZES = {
+    SINGLE_KEY: (20,),
+    MULTISIG_GENESIS: (20, 28),
+    MULTISIG_2024: (20, 28),
+    MULTISIG_V2: (20, 28),
+    MULTISIG_SLH_DSA: (32,),
 }
 
 # The parameter byte before each public key of the quantum-resistant lock -> its SLH-DSA parameter set: the lock's param
@@ -134,7 +154,25 @@ def token_kind(type_script: Script | None) -> str | None:
     return TOKENS.get((type_script.code_hash, type_script.hash_type))
 
 
-def network(cell_deps: tuple[CellDep, ...]) -> str:
-    """ "mainnet" or "testnet" when the cell deps include known ones of that network only, otherwise "unknown"."""
+def networks(cell_deps: tuple[CellDep, ...], input_locks: list[Script]) -> set[str]:
+    """The networks the cell deps and the inputs' locks belong to. A transaction with both can't be sent on either.
+    A lock tells one only by a type id, made from an out point, and the networks share none (RFC 0022 L309-L316): anyone
+    can publish a program, and so its data hash, on another network."""
     found = {name for name, deps in KNOWN_CELL_DEPS.items() if any(d in deps for d in cell_deps)}
-    return found.pop() if len(found) == 1 else "unknown"
+    type_ids = {lock.code_hash for lock in input_locks if lock.hash_type == "type"}
+    return found | {name for code_hash, name in ONE_NETWORK_CODE_HASHES.items() if code_hash in type_ids}
+
+
+def wrong_form(lock: Script, network: str) -> str | None:
+    """What keeps a lock with a code hash above from being one version 1 knows on this network: its hash type, its args'
+    length or its program's network. None for a lock it knows, and for any other code hash."""
+    kinds = {hash_type: kind for (code_hash, hash_type), kind in LOCK_KINDS.items() if code_hash == lock.code_hash}
+    if not kinds:
+        return None
+    if lock.hash_type not in kinds:
+        return "hash-type"
+    if len(lock.args) not in ARGS_SIZES[kinds[lock.hash_type]]:
+        return "args-length"
+    if network != "unknown" and ONE_NETWORK_CODE_HASHES.get(lock.code_hash, network) != network:
+        return "network"
+    return None

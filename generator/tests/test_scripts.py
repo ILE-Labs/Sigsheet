@@ -42,15 +42,42 @@ class ScriptsTest(unittest.TestCase):
         for (code_hash, hash_type), kind in scripts.TOKENS.items():
             self.assertEqual(scripts.token_kind(Script(code_hash, hash_type, bytes(32))), kind)
 
-    def test_network(self):
+    def test_networks(self):
         main = next(iter(scripts.KNOWN_CELL_DEPS["mainnet"]))
         test = next(iter(scripts.KNOWN_CELL_DEPS["testnet"]))
         other = CellDep(OutPoint(bytes(32), 0), "dep_group")
-        self.assertEqual(scripts.network((main, other)), "mainnet")
-        self.assertEqual(scripts.network((test,)), "testnet")
-        self.assertEqual(scripts.network((main, test)), "unknown")
-        self.assertEqual(scripts.network((other,)), "unknown")
-        self.assertEqual(scripts.network(()), "unknown")
+        self.assertEqual(scripts.networks((main, other), []), {"mainnet"})
+        self.assertEqual(scripts.networks((test,), []), {"testnet"})
+        self.assertEqual(scripts.networks((main, test), []), {"mainnet", "testnet"})
+        self.assertEqual(scripts.networks((other,), []), set())
+        self.assertEqual(scripts.networks((), []), set())
+        # Only a type id says where a lock is: the same program can be published anywhere, with the same data hash.
+        found = {k: scripts.networks((other,), [Script(*k, bytes(20))]) for k in scripts.LOCK_KINDS}
+        self.assertEqual(
+            {k: v for k, v in found.items() if v},
+            {
+                (scripts.MAINNET_2024_CODE_HASH, "type"): {"mainnet"},
+                (scripts.TESTNET_2024_CODE_HASH, "type"): {"testnet"},
+                (scripts.SLH_DSA_MAINNET_CODE_HASH, "type"): {"mainnet"},
+            },
+        )
+        lock = Script(scripts.MAINNET_2024_CODE_HASH, "type", bytes(20))
+        self.assertEqual(scripts.networks((test,), [lock]), {"mainnet", "testnet"})
+        self.assertEqual(scripts.networks((), [Script(scripts.MAINNET_2024_CODE_HASH, "data1", bytes(20))]), set())
+
+    def test_every_other_form_of_a_known_lock_is_named(self):
+        for (code_hash, hash_type), kind in scripts.LOCK_KINDS.items():
+            home = scripts.ONE_NETWORK_CODE_HASHES.get(code_hash)
+            for size in (0, 19, 20, 21, 28, 32, 33):
+                lock = Script(code_hash, hash_type, bytes(size))
+                known = size in scripts.ARGS_SIZES[kind]
+                for network in ("mainnet", "testnet", "unknown"):
+                    away = "network" if home is not None and network not in (home, "unknown") else None
+                    self.assertEqual(scripts.wrong_form(lock, network), away if known else "args-length")
+            for other in {"type", "data", "data1", "data2"} - {hash_type}:
+                lock = Script(code_hash, other, bytes(scripts.ARGS_SIZES[kind][0]))
+                self.assertEqual(scripts.wrong_form(lock, home or "mainnet"), "hash-type")
+        self.assertIsNone(scripts.wrong_form(Script(bytes(32), "type", b""), "mainnet"))
 
 
 if __name__ == "__main__":

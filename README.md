@@ -59,7 +59,7 @@ Today's conversions also lose signatures. With Neuron v0.204.1's own code, impor
 There's nothing to convert. Sigsheet is one file and one set of rules that every tool follows ([the specification](spec/sigsheet.md)):
 - **One format.** Each wallet supports one format, not every other wallet's.
 - **No collector.** Signatures are kept per lock group and per signer, so anyone can merge copies, in any order, and get the same bytes. At design stage, that rule gave one result in 2,000 of 2,000 trials ([X3a](https://github.com/ILE-Labs/Sigsheet/blob/e4896d399799786b8bf10dc9254c9b515aa48d18/experiments/X3a/results.md#2-only-the-candidate-rule-gives-one-result-in-any-order-with-junk)).
-- **The same checks everywhere.** Every implementation uses one canonical form, the same reader checks and the same [59 test vectors](vectors/).
+- **The same checks everywhere.** Every implementation uses one canonical form, the same reader checks and the same [61 test vectors](vectors/).
 
 ### Why isn't the Sigsheet tool a bridge?
 
@@ -259,7 +259,7 @@ The vectors (see [`vectors/README.md`](vectors/README.md)):
 | Kind | How many | What each one holds |
 |---|---|---|
 | Cases (`vectors/cases/`) | 28 | The recorded input, the file as created, one copy per signature, the merged file, the final transaction, and `expected.json`: the outcome, the unsigned id, every group's message, what a signer is shown and the SHA-256 of every file |
-| Attacks (`vectors/attacks/`) | 29 | The attack file and its expected result: refused with a check id, or accepted with named signatures dropped, plus the result of merging it with the honest file |
+| Attacks (`vectors/attacks/`) | 31 | The attack file and its expected result: refused with a check id, or accepted with named signatures dropped, plus the result of merging it with the honest file |
 | Mainnet (`vectors/mainnet/`) | 2 | Only expected values and digests; `fetch-mainnet` rebuilds the files |
 
 The cases cover all three multisig deployments, `require_first_n`, a `since` in the lock args, two groups, multisig with single-key, a Neuron export, extra witnesses, Nervos DAO withdrawals with and without proofs, creation from a node's answers, locks version 1 doesn't sign, genesis multisig positions, and the quantum-resistant lock with every parameter set. The vectors' sources:

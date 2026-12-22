@@ -6,7 +6,7 @@ import unittest
 
 from sigsheet_vectors import author
 from sigsheet_vectors.author import CKB
-from sigsheet_vectors.ckb import scripts
+from sigsheet_vectors.ckb import molecule, rpc_json, scripts
 from sigsheet_vectors.sigsheet import canonical, reader, show, signatures
 
 ROOT = pathlib.Path(__file__).resolve().parents[2] / "vectors"
@@ -194,19 +194,96 @@ class ShowTest(unittest.TestCase):
         v["transaction"]["inputs"][0]["since"] = "0x8000000000000001"
         accepted = reader.read(canonical.encode(v))
         shown = show.view(accepted, signatures.verify(accepted))
-        self.assertEqual((shown["network"], shown["warnings"]), ("testnet", []))
+        self.assertEqual((shown["network"], [w["id"] for w in shown["warnings"]]), ("testnet", ["time-lock"]))
         self.assertEqual(shown["groups"][0]["members"], next(iter(v["multisig_configs"].values()))["public_keys"])
 
     def test_the_since_rule_by_deployment(self):
         self.assertIn(
             "since-rejected", [w["id"] for w in view("attacks/since-rejected-by-lock/attack.json")["warnings"]]
         )
-        self.assertEqual(view("cases/S5-v2-since-in-args/merged.json")["warnings"], [])
+        self.assertEqual([w["id"] for w in view("cases/S5-v2-since-in-args/merged.json")["warnings"]], ["time-lock"])
         self.assertFalse(show.since_accepted(0, 0x8000000000000001))
         self.assertTrue(show.since_accepted(0, 5))
         epoch = 0x20 << 56
         self.assertTrue(show.since_accepted(epoch | 10 | (1 << 24) | (2 << 40), epoch | 10 | (2 << 24) | (4 << 40)))
         self.assertFalse(show.since_accepted(epoch | 10 | (2 << 24) | (4 << 40), epoch | 10 | (1 << 24) | (3 << 40)))
+
+    def test_every_since_is_shown(self):
+        value = canonical.check((ROOT / "cases/S3-v2-2of3-two-inputs/file.json").read_bytes())
+        epoch = 0x20 << 56
+        for since, unit, relative, text in (
+            (20_000_000, "block", False, "20000000"),
+            (0x80 << 56 | 100, "block", True, "100"),
+            (epoch | 1800 << 40 | 540 << 24 | 5000, "epoch", False, "5000 540/1800"),
+            (0x80 << 56 | epoch | 180, "epoch", True, "180 0/0"),
+            (0x40 << 56 | 1_924_992_000, "time", False, "1924992000"),
+            (0xC0 << 56 | 3600, "time", True, "3600"),
+            (0x60 << 56 | 1, "invalid", False, None),
+            (0xE0 << 56 | 1, "invalid", True, None),
+            (0x01 << 56, "invalid", False, None),
+            (epoch | 2 << 40 | 2 << 24 | 5000, "invalid", False, None),
+            (epoch | 2 << 24 | 5000, "invalid", False, None),
+        ):
+            value["transaction"]["inputs"][1]["since"] = hex(since)
+            v = view_of(canonical.encode(value))
+            self.assertEqual(
+                [i["since"] for i in v["inputs"]], [None, {"unit": unit, "relative": relative, "value": text}]
+            )
+            self.assertEqual(v["warnings"], [{"id": "time-lock", "input": 1, "since": hex(since)}])
+
+    def test_an_input_s_lock_tells_the_network(self):
+        lock, config = author._multisig(
+            (scripts.MAINNET_2024_CODE_HASH, "type"), [author.Key() for _ in range(3)], 0, 2
+        )
+        own_group, testnet = author._dep("0x" + "33" * 32, 0), author._dep("0x" + "44" * 32, 0)
+        testnet["out_point"]["tx_hash"] = "0xf2013f123b2cb745e3fdf5c935a3925647496f88090503eef58332a9245b4172"
+        for deps, network, warnings in (
+            ([own_group], "mainnet", []),
+            ([own_group, testnet], "unknown", [{"id": "network-conflict"}]),
+        ):
+            value = author._synthetic([(author._cell(100 * CKB, lock), "0x")], [cell("P", 99)[0]], deps, [config])
+            accepted = author._accepted(value)
+            v = show.view(accepted, signatures.verify(accepted))
+            self.assertEqual((v["network"], v["warnings"]), (network, warnings))
+            self.assertEqual(len(v["inputs"][0]["lock"]["addresses"]), 1 + len(warnings))
+
+    def test_an_output_nobody_can_open(self):
+        v = view("attacks/payment-nobody-can-open/attack.json")
+        reasons = ("hash-type", "args-length", "network", "network", "args-length")
+        self.assertEqual(v["warnings"], [{"id": "lock-form", "output": j, "reason": r} for j, r in enumerate(reasons)])
+
+    def test_a_fee_too_low_or_too_high(self):
+        def low_fee(case: str, fee: int, warning: str = "low-fee") -> list:
+            value = canonical.check((ROOT / "cases" / case / "file.json").read_bytes())
+            out = value["transaction"]["outputs"][0]
+            now = int(view_of(canonical.encode(value))["fee"]["shannons"])
+            out["capacity"] = hex(int(out["capacity"], 16) + now - fee)
+            v = view_of(canonical.encode(value))
+            self.assertEqual(v["fee"]["shannons"], str(fee))
+            return [w for w in v["warnings"] if w["id"] == warning]
+
+        for case in ("S7-multisig-plus-single-key", "slh-dsa-2of3-testnet"):
+            data = (ROOT / "cases" / case / "final-tx.json").read_bytes()
+            tx = rpc_json.transaction_from(canonical.check(data), "final")
+            size = len(molecule.encode_transaction(tx)) + 4
+            self.assertEqual(low_fee(case, size), [])
+            for fee in (size - 1, 0, -1):
+                self.assertEqual(low_fee(case, fee), [{"id": "low-fee", "needed": str(size)}])
+        # A carried group's witness isn't known, so neither is the size.
+        self.assertEqual(low_fee("unknown-lock-partial", 0), [])
+        for case in ("S7-multisig-plus-single-key", "slh-dsa-2of3-testnet", "unknown-lock-partial"):
+            self.assertEqual(low_fee(case, 10**8, "high-fee"), [])
+            self.assertEqual(low_fee(case, 10**8 + 1, "high-fee"), [{"id": "high-fee"}])
+
+    def test_interest_left_to_the_miner(self):
+        def ids(case: str) -> list:
+            v = view(f"cases/{case}/merged.json")
+            return [v["fee"]["kind"], "high-fee" in [w["id"] for w in v["warnings"]]]
+
+        self.assertEqual(ids("dao-cut-output"), ["exact", True])
+        self.assertEqual(ids("dao-two-deposits"), ["exact", False])
+        # "At most 4.6 CKB", all of it interest that no proof shows.
+        self.assertEqual(ids("dao-two-deposits-no-proofs"), ["at most", False])
 
     def test_an_unknown_network_shows_both_address_forms(self):
         v = view("cases/S1-genesis-2of3/merged.json")

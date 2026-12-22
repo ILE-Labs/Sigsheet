@@ -1,11 +1,14 @@
-"""Ready and finalize: the genesis rule against the measured sets (XRT-1, XRTb-1), first R, partial finalize."""
+"""Ready and finalize: the genesis rule against the measured sets (XRT-1, XRTb-1), first R, partial finalize, the
+finished transaction's size."""
 
 import pathlib
 import unittest
 
+from sigsheet_vectors import author
 from sigsheet_vectors.ckb import molecule, rpc_json, scripts
 from sigsheet_vectors.sigsheet import canonical, finalize, reader, signatures
 from sigsheet_vectors.sigsheet.finalize import genesis_skips
+from sigsheet_vectors.sigsheet.schema import SlhDsaConfig
 
 ROOT = pathlib.Path(__file__).resolve().parents[2] / "vectors"
 
@@ -47,6 +50,40 @@ class GenesisRuleTest(unittest.TestCase):
         accepted, v = state("S3-v2-2of3-two-inputs")
         (st,) = finalize.status(accepted, v).values()
         self.assertEqual(st.usable, st.signed)
+
+
+class FinishedSizeTest(unittest.TestCase):
+    def test_the_vectors(self):
+        for path in sorted(ROOT.glob("cases/*/final-tx.json")):
+            case = path.parent.name
+            accepted, v = state(case)
+            tx, partial = finalize.finalize(accepted, v)
+            size, real = finalize.finished_size(accepted), len(molecule.encode_transaction(tx)) + 4
+            if partial:
+                self.assertIsNone(size, case)
+            elif case == "slh-dsa-every-set":
+                # Its members have keys of every set, and a member with a larger signature could have signed.
+                self.assertEqual(size - real, 49_856 - 16_224)
+            else:
+                self.assertEqual(size, real, case)
+
+    def test_the_required_members_then_the_largest_signatures(self):
+        def size(r: int, m: int) -> int:
+            keys = tuple(bytes([b]) + bytes(scripts.SLH_DSA_SETS[b].public_key_size) for b in (0x62, 0x66, 0x68))
+            config = SlhDsaConfig(r, m, keys)
+            lock = author._script(scripts.SLH_DSA_MAINNET_CODE_HASH, "type", config.key())
+            value = author._synthetic([(author._cell(1, lock), "0x")], [author._cell(1, lock)], [], [config])
+            return finalize.finished_size(author._accepted(value))
+
+        without = size(1, 1) - 7_856
+        for (r, m), signed in {
+            (0, 1): 49_856,
+            (0, 2): 49_856 + 16_224,
+            (1, 2): 7_856 + 49_856,
+            (2, 2): 7_856 + 16_224,
+            (0, 3): 7_856 + 16_224 + 49_856,
+        }.items():
+            self.assertEqual(size(r, m), without + signed)
 
 
 class FinalizeTest(unittest.TestCase):

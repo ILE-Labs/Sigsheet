@@ -455,22 +455,41 @@ incidents behind this rule are in [design record 5.6][dr-56]). It MUST show:
   proposer who adds a small input of their own makes any payment to themselves look like change (vector
   `payment-that-looks-like-change`). A type script runs again when its cell is spent ([RFC 0022 L217][rfc0022-type]), so
   "back to an input's lock" requires no type and no data;
-- every input, with the same fields, from its previous transaction;
+- every input, with the same fields, from its previous transaction, and its since when it isn't zero, decoded: a block
+  number, an epoch or a time in seconds ([`transaction_verifier.rs` L634][ckb-since-time]), absolute or relative to the
+  block that holds the input's cell; a node refuses any other form ([RFC 0017 L49-L73, L108-L114][rfc0017]);
 - the fee (section 9.2);
 - each lock group, its kind, its members, who has signed and whether it is ready;
 - each lock group's balance: what its inputs put in, what the outputs with its lock get, and the difference, counted
   apart for the CKB in cells with no type script, the CKB under each type script and the amount of each known token. A
   Nervos DAO withdrawing input puts in its maximum withdraw when a proof shows it (section 9.2), and otherwise its
   capacity: a bound would let a payment pass as change;
-- the network, `mainnet` or `testnet`, when the transaction's cell deps include known cell deps of that network only
-  ([CCC's tables][ccc-mainnet] and section 6.3); otherwise `unknown`, and then each lock as its script with both address
-  forms, labelled ([RFC 0021][rfc0021]: full-format addresses, `ckb` and `ckt`). The file has no network field: a
-  declared network is a claim no reader can check ([X4][x4-attacks] attack 6c);
+- the network, `mainnet` or `testnet`, when the transaction has a sign of that network only: a known cell dep ([CCC's
+  tables][ccc-mainnet] and section 6.3), or an input whose lock has a `type` code hash that section 6.1 lists for that
+  network alone. Such a code hash is a type id, made from an out point ([RFC 0022 L309-L316][rfc0022-type-id]), and the
+  networks share no out point; a data hash is no sign, since anyone can publish the same program on another network.
+  Otherwise the network is `unknown`, and then each lock is shown as its script with both address forms, labelled ([RFC
+  0021][rfc0021]: full-format addresses, `ckb` and `ckt`). The file has no network field: a declared network is a claim
+  no reader can check ([X4][x4-attacks] attack 6c);
 - the amounts of known tokens in and out: sUDT and xUDT, each a little-endian u128 at the start of the cell data
   ([RFC 0025 L105-L128][rfc0025]; [RFC 0052 L328-L370][rfc0052]), per cell and in total per token type script;
-- warnings: an input's type script that appears on no output (its cell is consumed, and with it any token amount it
-  holds; [XRTb-2][xrtb2] F09: a 1,000,000-unit xUDT cell consumed was shown only as "fee: 0.001 CKB" before this rule);
-  a since the lock will reject (below); a genesis group with N > 10, which is checked with a node when sent.
+- warnings:
+  - an input's type script that appears on no output (its cell is consumed, and with it any token amount it holds;
+    [XRTb-2][xrtb2] F09: a 1,000,000-unit xUDT cell consumed was shown only as "fee: 0.001 CKB" before this rule);
+  - a since the lock will reject (below);
+  - a genesis group with N > 10, which is checked with a node when sent;
+  - a since that isn't zero, on any input: a node refuses the whole transaction until then ([RFC 0017
+    L21][rfc0017-wait]);
+  - signs of both networks: such a transaction can't be sent on either;
+  - an output whose lock has a code hash of section 6.1 with another hash type, with args of a length the kind doesn't
+    take or, when the network is known, with the other network's program. Nobody can spend most of these: the
+    single-key lock's code hash with hash type `data`, for example, asks for a program whose own hash it is ([RFC 0022
+    L116][rfc0022-data]);
+  - a fee below 1,000 shannons per 1,000 bytes of the finished transaction (section 10.1), unless a carried group leaves
+    its size unknown;
+  - a fee above 1 CKB, the most that `ckb-cli` sends a multisig transaction with unless told otherwise ([`tx.rs`
+    L237-L242][ckb-cli-max-fee]): what no output takes goes to the miner. Interest that no proof shows (section 9.2)
+    doesn't count here, or honest withdrawals would give it too.
 
 **The since warning** follows each deployment's own rule ([`common.h` L91-L125][common-since]): the genesis and 2024
 deployments always check the since, against 0 when the args are 20 bytes, and v2 checks it only when the args are 28
@@ -527,9 +546,10 @@ witness templates, the creator:
   and their results: [the RPC types][rpc-types]).
 
 The fee is part of what is signed, so it MUST cover the transaction as it will be finished, with every group's M
-signatures. For the quantum-resistant lock that is 8 to 50 kB for each (section 6.3): a node refuses a fee below its
-minimum rate, 1,000 shannons per 1,000 bytes unless its owner changed it ([`ckb.toml` L212][ckb-min-fee]), and then
-every member has to sign again.
+signatures: those of the first R members and the largest of the others. For the quantum-resistant lock that is 8 to 50
+kB for each (section 6.3): a node refuses a fee below its minimum rate, 1,000 shannons per 1,000 bytes unless its owner
+changed it ([`ckb.toml` L212][ckb-min-fee]), and then every member has to sign again. It counts the serialized
+transaction's bytes and 4 more ([`serialized_size.rs` L33-L44][ckb-tx-size]).
 
 ### 10.2 Sending
 
@@ -603,6 +623,10 @@ covers the input cells too (section 6.3); a reader checks them the same way for 
 | A quantum-resistant signature of another size, or filed under the same key with another parameter byte | The signer's parameter byte fixes both sizes, and is part of the member | `schema.signatures`, `drop.not-member` | vectors `slh-dsa-wrong-signature-size`, `slh-dsa-wrong-key-type` |
 | A since the lock will reject | The since warning follows each deployment's rule | section 9.1 | [XRT-3][xrt3] part C |
 | A payment to the proposer that looks like change, because the proposer added a small input | "Back to an input's lock" only when that lock gets no more than it put in, and each group's balance | section 9.1 | vector `payment-that-looks-like-change` |
+| A payment that can't be sent for years, for the members to forget | Every since that isn't zero is shown, decoded, with a warning | section 9.1 | vector `payment-locked-until-2031` |
+| Money sent to a known lock in a form nobody can open | A warning for a code hash of section 6.1 in any other form | section 9.1 | vector `payment-nobody-can-open` |
+| Money left to the miner, by an output made smaller or left out | A warning for a fee above 1 CKB | section 9.1 | vectors `altered-output` and `dao-cut-output` |
+| The network hidden, by loading a lock's code through the proposer's own dep group | An input's lock shows the network too | section 9.1 | rule |
 | A type script hiding in "change" | "Back to an input's lock" only with no type and no data | section 9.1 | rule |
 | A code deployment with a swapped binary | Each output's data hash is shown | section 9.1 | rule |
 | Replay, on one network or across networks | Out points can't be spent twice; the networks share no out point | section 10.2 | [X4][x4-attacks] attacks 6a-6b |
@@ -740,8 +764,8 @@ Every id a reader reports, and where this text states it. The test vectors name 
 
 - [The design record][dr], `research` branch at `9b22e10f02f70a6dfa71d39791f74c74b1fd5902`.
 - [RFC 2119][rfc2119], [RFC 8174][rfc8174]: requirement levels. [RFC 8785][rfc8785]: JSON Canonicalization Scheme.
-- CKB RFCs at `0c945451c24194f4d34d81195c0159df0a67581a`: [0006][rfc0006], [0008][rfc0008], [0021][rfc0021],
-  [0022][rfc0022], [0023][rfc0023], [0024][rfc0024], [0025][rfc0025], [0027][rfc0027], [0052][rfc0052].
+- CKB RFCs at `0c945451c24194f4d34d81195c0159df0a67581a`: [0006][rfc0006], [0008][rfc0008], [0017][rfc0017],
+  [0021][rfc0021], [0022][rfc0022], [0023][rfc0023], [0024][rfc0024], [0025][rfc0025], [0027][rfc0027], [0052][rfc0052].
 - ckb-system-scripts at `72eb92fca090700dcb398cd8cad8fbd8bad40355`: [the multisig lock][ms], [the single-key lock][sighash],
   [`common.h`][common], [`utils.h`][utils-epoch], [`dao.c`][dao]; their secp256k1 library at
   `3ffde18a060aaf4df5b81e7d88355f1e99874650` ([recovery][secp-recover]).
@@ -788,10 +812,14 @@ Every id a reader reports, and where this text states it. The test vectors name 
 [rfc8785]: https://www.rfc-editor.org/rfc/rfc8785
 [rfc0006]: https://github.com/nervosnetwork/rfcs/blob/0c945451c24194f4d34d81195c0159df0a67581a/rfcs/0006-merkle-tree/0006-merkle-tree.md#L13-L155
 [rfc0008]: https://github.com/nervosnetwork/rfcs/blob/0c945451c24194f4d34d81195c0159df0a67581a/rfcs/0008-serialization/0008-serialization.md
+[rfc0017]: https://github.com/nervosnetwork/rfcs/blob/0c945451c24194f4d34d81195c0159df0a67581a/rfcs/0017-tx-valid-since/0017-tx-valid-since.md#L49-L114
+[rfc0017-wait]: https://github.com/nervosnetwork/rfcs/blob/0c945451c24194f4d34d81195c0159df0a67581a/rfcs/0017-tx-valid-since/0017-tx-valid-since.md#L21
 [rfc0021]: https://github.com/nervosnetwork/rfcs/blob/0c945451c24194f4d34d81195c0159df0a67581a/rfcs/0021-ckb-address-format/0021-ckb-address-format.md#L25-L36
 [rfc0022]: https://github.com/nervosnetwork/rfcs/blob/0c945451c24194f4d34d81195c0159df0a67581a/rfcs/0022-transaction-structure/0022-transaction-structure.md
 [rfc0022-hash]: https://github.com/nervosnetwork/rfcs/blob/0c945451c24194f4d34d81195c0159df0a67581a/rfcs/0022-transaction-structure/0022-transaction-structure.md#L385-L388
 [rfc0022-txhash]: https://github.com/nervosnetwork/rfcs/blob/0c945451c24194f4d34d81195c0159df0a67581a/rfcs/0022-transaction-structure/0022-transaction-structure.md#L392-L403
+[rfc0022-data]: https://github.com/nervosnetwork/rfcs/blob/0c945451c24194f4d34d81195c0159df0a67581a/rfcs/0022-transaction-structure/0022-transaction-structure.md#L116
+[rfc0022-type-id]: https://github.com/nervosnetwork/rfcs/blob/0c945451c24194f4d34d81195c0159df0a67581a/rfcs/0022-transaction-structure/0022-transaction-structure.md#L309-L316
 [rfc0022-type]: https://github.com/nervosnetwork/rfcs/blob/0c945451c24194f4d34d81195c0159df0a67581a/rfcs/0022-transaction-structure/0022-transaction-structure.md#L217
 [rfc0023]: https://github.com/nervosnetwork/rfcs/blob/0c945451c24194f4d34d81195c0159df0a67581a/rfcs/0023-dao-deposit-withdraw/0023-dao-deposit-withdraw.md
 [rfc0023-44]: https://github.com/nervosnetwork/rfcs/blob/0c945451c24194f4d34d81195c0159df0a67581a/rfcs/0023-dao-deposit-withdraw/0023-dao-deposit-withdraw.md#L44
@@ -826,6 +854,8 @@ Every id a reader reports, and where this text states it. The test vectors name 
 [secp-recover]: https://github.com/nervosnetwork/secp256k1/blob/3ffde18a060aaf4df5b81e7d88355f1e99874650/src/modules/recovery/main_impl.h#L38-L121
 [schema]: https://github.com/nervosnetwork/ckb/blob/2592ddf0502cd4adfe886db893cccc866db3c60f/util/gen-types/schemas/blockchain.mol#L1-L118
 [rpc-types]: https://github.com/nervosnetwork/ckb/blob/2592ddf0502cd4adfe886db893cccc866db3c60f/rpc/README.md
+[ckb-tx-size]: https://github.com/nervosnetwork/ckb/blob/2592ddf0502cd4adfe886db893cccc866db3c60f/util/gen-types/src/extension/serialized_size.rs#L33-L44
+[ckb-since-time]: https://github.com/nervosnetwork/ckb/blob/2592ddf0502cd4adfe886db893cccc866db3c60f/verification/src/transaction_verifier.rs#L634
 [ckb-min-fee]: https://github.com/nervosnetwork/ckb/blob/2592ddf0502cd4adfe886db893cccc866db3c60f/resource/ckb.toml#L212
 [rpc-celloutput]: https://github.com/nervosnetwork/ckb/blob/2592ddf0502cd4adfe886db893cccc866db3c60f/rpc/README.md#L5876-L5895
 [rpc-header]: https://github.com/nervosnetwork/ckb/blob/2592ddf0502cd4adfe886db893cccc866db3c60f/rpc/README.md#L6356-L6419
@@ -855,4 +885,5 @@ Every id a reader reports, and where this text states it. The test vectors name 
 [ms-since-2024]: https://github.com/nervosnetwork/ckb-system-scripts/blob/934166406fafb33e299f5688a904cadb99b7d518/c/secp256k1_blake160_multisig_all.c#L117-L199
 [ms-since-v2]: https://github.com/nervosnetwork/ckb-system-scripts/blob/72eb92fca090700dcb398cd8cad8fbd8bad40355/c/secp256k1_blake160_multisig_all.c#L116-L123
 [ckb-cli-652]: https://github.com/nervosnetwork/ckb-cli/pull/652
+[ckb-cli-max-fee]: https://github.com/nervosnetwork/ckb-cli/blob/7d17138c551bec3ee37a09b9cd5e58b4a934e539/src/subcommands/tx.rs#L237-L242
 [core-template]: https://github.com/ILE-Labs/Sigsheet/blob/9b22e10f02f70a6dfa71d39791f74c74b1fd5902/experiments/prototypes/core.py#L322-L325

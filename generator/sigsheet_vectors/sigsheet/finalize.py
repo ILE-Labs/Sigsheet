@@ -14,10 +14,10 @@ kinds are present, finalize is partial: it writes the groups version 1 signs and
 from dataclasses import dataclass
 
 from ..ckb import scripts
-from ..ckb.molecule import Transaction
+from ..ckb.molecule import Transaction, encode_transaction
 from .messages import first_witness
 from .reader import Accepted, Group
-from .schema import SlhDsaConfig
+from .schema import SECP256K1_SIGNATURE_SIZE, SlhDsaConfig, signature_size
 from .signatures import Verified
 
 
@@ -73,6 +73,26 @@ def slh_dsa_lock(config: SlhDsaConfig, signatures: dict[int, bytes]) -> bytes:
 
 def status(accepted: Accepted, verified: Verified) -> dict[bytes, GroupStatus | None]:
     return {h: group_status(g, verified) for h, g in accepted.groups.items()}
+
+
+def finished_size(accepted: Accepted) -> int | None:
+    """The bytes a node counts for the transaction once it is finished, whoever signs: each multisig group with the
+    signatures of its first R members and the M - R largest of the others. A node counts the serialized transaction and
+    the 4 bytes of its offset in a block (https://github.com/nervosnetwork/ckb/blob/2592ddf0502cd4adfe886db893cccc866db3c60f/util/gen-types/src/extension/serialized_size.rs#L33-L44).
+    None when a group is carried: its witness isn't known."""
+    tx = accepted.sheet.transaction
+    witnesses = list(tx.witnesses)
+    for group in accepted.groups.values():
+        if group.kind is None:
+            return None
+        size = SECP256K1_SIGNATURE_SIZE
+        if group.kind != scripts.SINGLE_KEY:
+            r, m = group.config.require_first_n, group.config.threshold
+            sizes = [signature_size(member) for member in group.config.members]
+            size = len(group.config.script()) + sum(sizes[:r] + sorted(sizes[r:], reverse=True)[: m - r])
+        first = group.inputs[0]
+        witnesses[first] = first_witness(witnesses[first], bytes(size))
+    return len(encode_transaction(Transaction(tx.raw, tuple(witnesses)))) + 4
 
 
 def finalize(accepted: Accepted, verified: Verified) -> tuple[Transaction, bool]:

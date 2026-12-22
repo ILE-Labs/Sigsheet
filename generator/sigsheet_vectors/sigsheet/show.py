@@ -1,8 +1,10 @@
 """What a signer is shown: data derived from the checked file only, never a label the file declares.
 
-- The network: "mainnet" or "testnet" when the cell deps include known ones of that network only, else "unknown";
-  each lock is shown as its script with its address, both forms labelled when the network is unknown.
-- Every input and output with its capacity, lock, type script, and the hash and size of its data.
+- The network: "mainnet" or "testnet" when the cell deps include known ones, or an input has a lock, of that network
+  only, else "unknown"; each lock is shown as its script with its address, both forms labelled when the network is
+  unknown.
+- Every input and output with its capacity, lock, type script, and the hash and size of its data, and an input's since
+  when it isn't zero, decoded.
 - Each lock group's balance: what its inputs put in, what the outputs with its lock get, and the difference, in CKB, in
   CKB under each type script and in each known token.
 - An output with no type script and no data is "back to the lock of input i" when it has that input's lock and the lock
@@ -13,7 +15,11 @@
 - Each lock group: its kind, its members, who has signed and whether it is ready.
 - Warnings: an input's type script that appears on no output (RFC 0022 L217: a type script runs when its cell is
   spent); a since the lock will reject, by each deployment's rule; a genesis group with N > 10, checked with a node
-  when sent; a DAO input the DAO script will reject.
+  when sent; a DAO input the DAO script will reject; a since that isn't zero; cell deps and input locks of both
+  networks; an output to a lock with a known code hash in a form version 1 doesn't know (`scripts.wrong_form`); a fee
+  below a node's default minimum for the finished transaction (`finished_size`), 1,000 shannons per 1,000 bytes
+  (https://github.com/nervosnetwork/ckb/blob/2592ddf0502cd4adfe886db893cccc866db3c60f/resource/ckb.toml#L212); a fee
+  above 1 CKB (`MAX_FEE`), without the interest that no proof shows.
 
 The since rule (https://github.com/nervosnetwork/ckb-system-scripts/blob/72eb92fca090700dcb398cd8cad8fbd8bad40355/c/common.h#L91-L125):
 the genesis and 2024 deployments always check the since, with 0 when the args are 20 bytes; v2 checks it only when
@@ -28,7 +34,7 @@ from ..ckb.hashing import ckbhash
 from ..ckb.molecule import Script, script_hash
 from ..ckb.rpc_json import fmt_bytes, fmt_uint, script_to
 from .fee import Fee, fee
-from .finalize import status
+from .finalize import finished_size, status
 from .reader import Accepted, Group
 from .signatures import Verified
 
@@ -80,14 +86,24 @@ def _cell(index: int, output, data: bytes, network: str) -> dict:
     }
 
 
-def _balances(accepted: Accepted, f: Fee) -> dict[Script, dict]:
-    """For each input's lock: (type hash, asset) -> [what its inputs put in, what the outputs with that lock get]. CKB
-    in cells with no type script, CKB under each type script and each known token's amount are counted apart. A DAO
-    withdrawing input counts at its amount when that is proven, and otherwise at its capacity, the least it can be."""
-    raw = accepted.sheet.transaction.raw
+# The most ckb-cli sends a multisig transaction with, unless told otherwise
+# (https://github.com/nervosnetwork/ckb-cli/blob/7d17138c551bec3ee37a09b9cd5e58b4a934e539/src/subcommands/tx.rs#L237-L242).
+MAX_FEE = 100_000_000
+
+
+def _amounts(accepted: Accepted, f: Fee) -> list[int]:
+    """Each input's CKB: a DAO withdrawing input's amount when that is proven, and otherwise the capacity, the least it
+    can be."""
     proven = {d.index: d.amount for d in f.dao_inputs if d.exact}
+    return [proven.get(i, o.capacity) for i, (o, _) in enumerate(accepted.spent)]
+
+
+def _balances(accepted: Accepted, amounts: list[int]) -> dict[Script, dict]:
+    """For each input's lock: (type hash, asset) -> [what its inputs put in, what the outputs with that lock get]. CKB
+    in cells with no type script, CKB under each type script and each known token's amount are counted apart."""
+    raw = accepted.sheet.transaction.raw
     balances: dict[Script, dict] = {o.lock: {(b"", "CKB"): [0, 0]} for o, _ in accepted.spent}
-    cells = [(0, o, d, proven.get(i, o.capacity)) for i, (o, d) in enumerate(accepted.spent)]
+    cells = [(0, o, d, amount) for (o, d), amount in zip(accepted.spent, amounts, strict=True)]
     cells += [(1, o, d, o.capacity) for o, d in zip(raw.outputs, raw.outputs_data, strict=True) if o.lock in balances]
     for side, output, data, capacity in cells:
         type_hash = b"" if output.type is None else script_hash(output.type)
@@ -109,6 +125,24 @@ def _balance_view(balance: dict) -> list[dict]:
         }
         for (type_hash, asset), (put_in, gets) in sorted(balance.items())
     ]
+
+
+def _since(since: int) -> dict | None:
+    """A since that isn't zero, decoded (RFC 0017 L49-L73): a block number, an epoch as "number index/length", or a time
+    in seconds (https://github.com/nervosnetwork/ckb/blob/2592ddf0502cd4adfe886db893cccc866db3c60f/verification/src/transaction_verifier.rs#L634);
+    absolute, or relative to the block that holds the input's cell. A node refuses every other form (L108-L114),
+    "invalid" here."""
+    if since == 0:
+        return None
+    flags, value = since >> 56, since & (1 << 56) - 1
+    unit = {0x00: "block", 0x20: "epoch", 0x40: "time"}.get(flags & 0x7F, "invalid")
+    text = str(value)
+    if unit == "epoch":
+        number, index, length = epoch_parts(value)
+        text = f"{number} {index}/{length}"
+        if index >= length and (index, length) != (0, 0):
+            unit = "invalid"
+    return {"unit": unit, "relative": flags >= 0x80, "value": None if unit == "invalid" else text}
 
 
 def _group_view(group: Group, st, verified: Verified) -> dict:
@@ -136,11 +170,15 @@ def _group_view(group: Group, st, verified: Verified) -> dict:
 
 def view(accepted: Accepted, verified: Verified) -> dict:
     raw = accepted.sheet.transaction.raw
-    network = scripts.network(raw.cell_deps)
-    inputs = [_cell(i, o, d, network) for i, (o, d) in enumerate(accepted.spent)]
     input_locks = [o.lock for o, _ in accepted.spent]
+    networks = scripts.networks(raw.cell_deps, input_locks)
+    network = next(iter(networks)) if len(networks) == 1 else "unknown"
+    inputs = [
+        {**_cell(i, o, d, network), "since": _since(raw.inputs[i].since)} for i, (o, d) in enumerate(accepted.spent)
+    ]
     f = fee(accepted)
-    balances = _balances(accepted, f)
+    amounts = _amounts(accepted, f)
+    balances = _balances(accepted, amounts)
     outputs = []
     for j, (o, d) in enumerate(zip(raw.outputs, raw.outputs_data, strict=True)):
         cell = _cell(j, o, d, network)
@@ -207,6 +245,20 @@ def view(accepted: Accepted, verified: Verified) -> dict:
     for d in f.dao_inputs:
         if d.problem:
             warnings.append({"id": "dao-rejected", "input": d.index, "reason": d.problem})
+    for i, cell in enumerate(raw.inputs):
+        if cell.since != 0:
+            warnings.append({"id": "time-lock", "input": i, "since": fmt_uint(cell.since)})
+    if len(networks) > 1:
+        warnings.append({"id": "network-conflict"})
+    for j, o in enumerate(raw.outputs):
+        reason = scripts.wrong_form(o.lock, network)
+        if reason is not None:
+            warnings.append({"id": "lock-form", "output": j, "reason": reason})
+    size = finished_size(accepted)
+    if None not in (size, f.shannons) and f.shannons < size:
+        warnings.append({"id": "low-fee", "needed": str(size)})
+    if f.shannons is not None and sum(amounts) - sum(o.capacity for o in raw.outputs) > MAX_FEE:
+        warnings.append({"id": "high-fee"})
 
     return {
         "network": network,

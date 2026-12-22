@@ -389,6 +389,48 @@ def payment_that_looks_like_change() -> dict:
     )
 
 
+def payment_nobody_can_open() -> dict:
+    """On mainnet, one output to each wrong form of a known lock, then one to a right form and the change."""
+    m = [Key() for _ in range(3)]
+    ms_lock, cfg = _multisig((scripts.V2_CODE_HASH, "data1"), m, 0, 2)
+    args = Key().hash
+    payees = [
+        _script(scripts.SINGLE_KEY_CODE_HASH, "data", args),
+        _script(scripts.SINGLE_KEY_CODE_HASH, "type", args + bytes(12)),
+        _script(scripts.TESTNET_2024_CODE_HASH, "type", args),
+        _script(scripts.SLH_DSA_TESTNET_CODE_HASH, "data2", args + bytes(12)),
+        _script(scripts.SLH_DSA_MAINNET_CODE_HASH, "type", args),
+        _script(scripts.SLH_DSA_MAINNET_CODE_HASH, "type", args + bytes(12)),
+    ]
+    return _synthetic(
+        [(_cell(1000 * CKB, ms_lock), "0x")],
+        [_cell(100 * CKB, p) for p in payees] + [_cell(400 * CKB - 100_000, ms_lock)],
+        [V2_DEPS],
+        [cfg],
+    )
+
+
+def shown_attack_inputs() -> dict[str, dict]:
+    """Payments that a reader must not show as something else."""
+    source = "what a signer is shown (specification section 9.1)"
+    until_2031 = fmt_uint(0x40 << 56 | 1_924_992_000)
+    return {
+        "payment-that-looks-like-change": {
+            **payment_that_looks_like_change(),
+            "base": None,
+            "source": f"{source}; {SYNTHETIC}",
+        },
+        "payment-locked-until-2031": _base(
+            "S3-v2-2of3-two-inputs", "file", {"kind": "set-since", "input": 1, "since": until_2031}, source
+        ),
+        "payment-nobody-can-open": {
+            **payment_nobody_can_open(),
+            "base": None,
+            "source": f"{source}; {SYNTHETIC}",
+        },
+    }
+
+
 def _base(case: str, frm: str, change: dict, source: str) -> dict:
     return {"base": case, "from": frm, "change": change, "source": source}
 
@@ -533,8 +575,8 @@ def attack_inputs() -> dict[str, dict]:
             {"kind": "set-since", "input": 0, "since": fmt_uint(0x8000000000000001)},
             "XRT-3 C",
         ),
-        "payment-that-looks-like-change": {**payment_that_looks_like_change(), "base": None, "source": SYNTHETIC},
         **slh_dsa_attack_inputs(),
+        **shown_attack_inputs(),
     }
 
 

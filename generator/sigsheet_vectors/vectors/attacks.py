@@ -50,6 +50,8 @@ ATTACKS = (
     Attack("token-consumed", "accepted", (), False, warnings=("type-leaves",)),
     Attack("since-rejected-by-lock", "accepted", (), False, merge="merge.unsigned-id", warnings=("since-rejected",)),
     Attack("payment-that-looks-like-change", "accepted", (), False, payments=(0,)),
+    Attack("payment-locked-until-2031", "accepted", (), False, merge="merge.unsigned-id", warnings=("time-lock",)),
+    Attack("payment-nobody-can-open", "accepted", (), False, warnings=("lock-form",)),
     Attack("slh-dsa-wrong-signature-size", "schema.signatures", merge="schema.signatures"),
     Attack("slh-dsa-wrong-key-type", "accepted", ("drop.not-member", "drop.not-member"), False, merge="base"),
     Attack("slh-dsa-non-member-signature", "accepted", ("drop.not-member",), False, merge="base"),

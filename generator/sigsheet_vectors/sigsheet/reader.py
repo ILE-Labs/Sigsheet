@@ -124,8 +124,8 @@ def _groups(spent, development_chain: bool) -> dict[bytes, tuple[Script, str | N
         if kind == scripts.SINGLE_KEY:
             _refuse_unless(len(lock.args) == 20, "lock.single-key-args", f"single-key args of {len(lock.args)} bytes")
         if kind in scripts.MULTISIG_KINDS:
-            sizes = (32,) if kind == scripts.MULTISIG_SLH_DSA else (20, 28)
-            _refuse_unless(len(lock.args) in sizes, "lock.multisig-args", f"{kind} args of {len(lock.args)} bytes")
+            ok = len(lock.args) in scripts.ARGS_SIZES[kind]
+            _refuse_unless(ok, "lock.multisig-args", f"{kind} args of {len(lock.args)} bytes")
     return groups
 
 
